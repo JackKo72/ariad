@@ -1,0 +1,10 @@
+# PyTorch는 GPU에 맞춰 먼저 설치: https://pytorch.org/get-started/locally/
+torch
+transformers>=4.45
+peft>=0.12
+accelerate
+faster-whisper
+soundfile
+librosa
+numpy
+jiwer

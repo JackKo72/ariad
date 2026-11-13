@@ -1,0 +1,181 @@
+"""tasks/17_ASR_FINETUNE_RICH_TRANSCRIPT.md: pure-function tests for the
+scripts/asr_finetune pipeline (answer-sheet unification, doctor-name
+registry, rich target labels, voice-register clip planning, draft answer
+round trip). Synthetic text only (CLAUDE.md) -- no audio, no torch, no
+Whisper weights; the training/inference loops themselves are exercised
+locally on a GPU, not in CI."""
+
+import ast
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+FINETUNE_DIR = REPO_ROOT / "scripts" / "asr_finetune"
+sys.path.insert(0, str(FINETUNE_DIR))
+
+import step0_normalize_gold as step0  # noqa: E402
+import step2_align_and_chunk as step2  # noqa: E402
+import step5_voice_register as step5  # noqa: E402
+
+ROUNDS = """------00:05
+홍길동: 안녕하세요 열 나요?
+환자: 아니요 괜찮아요.
+이몽룡 할돌 반 앰플 주고 Onda(Ondansetron) 두 번.
+임꺽정 (01:10): 네 알겠습니다.
+NOISE: 웅성웅성
+홍길동, 환자 (02:00): 네네
+보호자: 언제 퇴원해요?
+이후 사용 안함
+홍길동: 버려져야 함
+"""
+
+ANSWER = """-- 첫 녹음
+이몽룡: 오늘 좀 어떠세요? (00:03)
+보호자분
+어제부터 말이 어눌해요.
+의사 2: CT 찍어볼게요 (00:40)
+noise 옆 침대 대화
+-- 여기서부터 두번째 녹음, 첫녹음 6분 1초
+환자: 머리 아파요 (00:10)
+"""
+
+
+@pytest.fixture
+def registry(tmp_path):
+    path = tmp_path / "speakers.tsv"
+    path.write_text("홍길동\t의사\tDR01\n이몽룡\t의사\n", encoding="utf-8")
+    return step0.SpeakerRegistry(path), path
+
+
+def _load_functions(path: Path, names: set[str], assigns: set[str] = frozenset()) -> dict:
+    """Pull pure functions out of a module whose top level imports torch."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    body = [n for n in tree.body
+            if (isinstance(n, ast.FunctionDef) and n.name in names)
+            or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in assigns)]
+    ns = {"re": re}
+    exec(compile(ast.Module(body, []), str(path), "exec"), ns)
+    return ns
+
+
+def test_rounds_format_names_are_doctors_with_stable_codes(registry):
+    reg, path = registry
+    gold = step0.to_gold(ROUNDS, "auto", "r01", reg)
+    reg.save()
+    assert gold["source_format"] == "rounds"
+    by_text = {s["text"]: s for s in gold["segments"]}
+    assert by_text["안녕하세요 열 나요?"]["speaker"] == "DR01"
+    # registered name without a colon is still a speaker; empty code column gets filled
+    assert by_text["할돌 반 앰플 주고 Onda 두 번."]["speaker"] == "DR02"
+    # unknown name -> doctor, next fixed code, written back to the registry
+    assert by_text["네 알겠습니다."]["role"] == "doctor"
+    assert by_text["네 알겠습니다."]["speaker"] == "DR03"
+    assert "임꺽정\t의사\tDR03" in path.read_text(encoding="utf-8")
+    assert by_text["네네"]["overlap"] is True
+    assert by_text["웅성웅성"]["noise"] is True
+    assert "버려져야 함" not in by_text
+    assert gold["registered_speakers"] == ["DR01", "DR02", "DR03"]
+
+
+def test_answer_format_roles_names_offsets(registry):
+    reg, _ = registry
+    gold = step0.to_gold(ANSWER, "auto", "er_01", reg)
+    assert gold["source_format"] == "answer"
+    segs = gold["segments"]
+    assert [s["speaker"] for s in segs] == ["DR02", "GUARD1", "DOC1", "BG", "PT1"]
+    assert segs[0]["approx_start"] == 3
+    assert segs[-1]["approx_start"] == 6 * 60 + 1 + 10   # "첫녹음 6분 1초" offset
+    assert segs[3]["noise"] is True
+
+
+def test_gold_never_contains_real_names(registry):
+    reg, _ = registry
+    text = repr(step0.to_gold(ROUNDS, "auto", "r01", reg)) + repr(step0.to_gold(ANSWER, "auto", "e", reg))
+    for name in ("홍길동", "이몽룡", "임꺽정"):
+        assert name not in text
+
+
+def test_role_word_one_equals_bare_role(registry):
+    reg, _ = registry
+    coder = step0.SpeakerCoder(reg)
+    assert coder.code("의사") == coder.code("의사 1")
+    assert coder.code("의사 2")[0] != coder.code("의사")[0]
+
+
+def _aligned_units(utts):
+    units = step2.split_sentences(utts)
+    t = 1.0
+    for u in units:
+        d = 0.2 * len(u["text"])
+        u.update(start=t, end=t + d, coverage=1.0)
+        t += d + 0.4
+    return units
+
+
+def test_rich_target_and_unknown_speaker_isolated(registry):
+    reg, _ = registry
+    gold = step0.to_gold("의사: 오늘 좀 어떠세요?\n보호자: 어제부터요.\n발화자 1: 저기요\n의사: 네", "answer", "x", reg)
+    units = _aligned_units(step0.gold_to_utts(gold))
+    _, chunks = step2.make_chunks(units, [], max_sec=25)
+    assert [c["rich_ok"] for c in chunks] == [True, False, True]
+    rich = step2.rich_text(chunks[0]["units"], chunks[0]["start"] - 0.25)
+    assert re.fullmatch(r"<\|\d+\.\d\d\|>\[doctor\] 오늘 좀 어떠세요\?<\|\d+\.\d\d\|>"
+                        r"<\|\d+\.\d\d\|>\[guardian\] 어제부터요\.<\|\d+\.\d\d\|>", rich)
+
+
+def test_rttm_turns_exclude_overlap_and_noise(registry, tmp_path):
+    reg, _ = registry
+    units = _aligned_units(step0.gold_to_utts(step0.to_gold(ROUNDS, "rounds", "r01", reg)))
+    step2.write_speaker_files(units, "r01", tmp_path)
+    import json
+    turns = json.loads((tmp_path / "r01.turns.json").read_text(encoding="utf-8"))["segments"]
+    assert {t["speaker"] for t in turns} == {"DR01", "PT1", "DR02", "DR03", "GUARD1"}
+    assert all(t["speaker"] != "BG" for t in turns)
+
+
+def test_role_cer_counts_wrong_role_as_error():
+    ns = _load_functions(FINETUNE_DIR / "step3_train_whisper_lora.py",
+                         {"strip_tags", "norm", "by_role", "role_cer"}, {"PUNCT_RE", "TS_TOKEN_RE", "ROLE_TAG_RE"})
+    jiwer = pytest.importorskip("jiwer")
+    ns["jiwer"] = jiwer
+    ref = "[doctor] 오늘 좀 어떠세요? [guardian] 어제부터 말이 어눌해요."
+    assert ns["role_cer"]([ref], [ref]) == 0
+    swapped = "[guardian] 오늘 좀 어떠세요? [doctor] 어제부터 말이 어눌해요."
+    assert ns["role_cer"]([ref], [swapped]) > 0.9
+    assert ns["norm"]("<|0.00|>[doctor] 오늘 좀<|1.20|>") == "오늘좀"
+
+
+def test_rich_output_to_ariad_segments():
+    ns = _load_functions(FINETUNE_DIR / "step4_transcribe.py", {"rich_to_segments"}, {"ROLE_SPLIT_RE"})
+    segs = ns["rich_to_segments"]([
+        {"timestamp": (0.0, 2.4), "text": "[doctor] 오늘 좀 어떠세요?"},
+        {"timestamp": (2.8, 5.0), "text": " 어제부터요 [guardian] 말이 어눌해요"},
+    ])
+    assert [s["role"] for s in segs] == ["doctor", "doctor", "guardian"]
+    assert all(s["role_source"] == "whisper_tag" and s["speaker"] is None for s in segs)
+    assert segs[1]["end"] == segs[2]["start"]
+
+
+def test_draft_answer_round_trips_into_gold(registry):
+    ns = _load_functions(FINETUNE_DIR / "step6_apply_all.py", {"mmss", "draft_answer"}, {"DRAFT_ROLE"})
+    draft = ns["draft_answer"]([{"role": "doctor", "start": 3.2, "text": "오늘 좀 어떠세요?"},
+                                {"role": "guardian", "start": 65, "text": "언제 퇴원해요"},
+                                {"role": None, "start": 70, "text": "네네"}])
+    reg, _ = registry
+    gold = step0.to_gold(draft, "auto", "d", reg)
+    assert [(s["role"], s["approx_start"]) for s in gold["segments"]] == \
+        [("doctor", 3), ("guardian", 65), ("unknown", 70)]
+
+
+def test_voice_register_trims_and_merges_short_turns():
+    turns = [{"speaker": "DR01", "start": 0, "end": 14}, {"speaker": "PT1", "start": 14.2, "end": 18},
+             {"speaker": "DR01", "start": 18.3, "end": 23}, {"speaker": "DR01", "start": 30, "end": 37}]
+    spans = step5.solo_turns(turns, "DR01", trim=0.3)
+    assert spans[0] == (0.3, 13.7)
+    clips = step5.plan_clips(spans, min_sec=10, max_sec=30, min_piece=2)
+    assert len(clips) == 2
+    assert clips[0] == [(0.3, 13.7)]
+    assert sum(e - s for s, e in clips[1]) >= 10
