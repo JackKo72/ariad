@@ -13,6 +13,7 @@ DEVICE=${DEVICE:-cuda}
 ALIGN_MODEL=${ALIGN_MODEL:-large-v3}
 TRAIN_MODEL=${TRAIN_MODEL:-openai/whisper-large-v3-turbo}
 BATCH=${BATCH:-8}
+GRAD_ACCUM=${GRAD_ACCUM:-1}   # GPU 메모리가 작으면 BATCH=2 GRAD_ACCUM=4 (한 번에 반영되는 양은 8과 같음)
 STAGE=${STAGE:-0}
 TARGET=${TARGET:-rich}
 EVAL_ARG=()
@@ -44,13 +45,13 @@ fi
 if [ "$STAGE" -le 2 ]; then
 if [ "$STAGE" -le 1 ]; then
   echo "=== STEP3 / 1단계: 일반 적응 + 역할 태그/시간 (target=$TARGET)"
-  python step3_train_whisper_lora.py --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" \
+  python step3_train_whisper_lora.py --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" \
       --target "$TARGET" --glossary glossary.tsv --lora_r 32 --lr 1e-4 --epochs 5 \
       ${EVAL_ARG[@]+"${EVAL_ARG[@]}"} --out out/stage1
 fi
 
 echo "=== STEP3 / 2단계: 의학용어 강화 (1단계 어댑터에서 이어서, 용어 조각 3배, 낮은 lr)"
-python step3_train_whisper_lora.py --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" \
+python step3_train_whisper_lora.py --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" \
     --target "$TARGET" --glossary glossary.tsv --init_adapter out/stage1/best --term_oversample 3 \
     --lr 3e-5 --epochs 2 ${EVAL_ARG[@]+"${EVAL_ARG[@]}"} --out out/stage2
 
@@ -80,11 +81,11 @@ PY
 )
 echo "=== 채택: $PICK  (stage1 best_epoch=$E1, stage2 best_epoch=$E2)"
 echo "=== STEP3 / 최종 학습: 평가 녹음까지 전부 사용"
-python step3_train_whisper_lora.py --final --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" \
+python step3_train_whisper_lora.py --final --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" \
     --target "$TARGET" --glossary glossary.tsv --lora_r 32 --lr 1e-4 --epochs "$E1" --out out/final_s1
 FINAL=out/final_s1/best
 if [ "$PICK" = "stage2" ]; then
-  python step3_train_whisper_lora.py --final --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" \
+  python step3_train_whisper_lora.py --final --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" \
       --target "$TARGET" --glossary glossary.tsv --init_adapter out/final_s1/best --term_oversample 3 \
       --lr 3e-5 --epochs "$E2" --out out/final_s2
   FINAL=out/final_s2/best

@@ -12,6 +12,7 @@
 #       학습해서 원본과 점수 비교 (STAGE 1). 평가 녹음은 asr-gold/eval_sources.txt 에서 읽음
 #   bash scripts/asr_finetune/asr_loop.sh final
 #       점수가 좋아졌을 때 전체 데이터로 최종 학습 (STAGE 3). 이후 draft 는 이 모델을 씀
+#   GPU 메모리가 8GB 안팎이면 train/final 앞에 BATCH=2 GRAD_ACCUM=4 를 붙인다
 #
 # 데이터 폴더: 기본 <레포>/data/asr-gold (draft/, raw/, speakers.tsv, eval_sources.txt)
 #              다른 곳이면 ASR_GOLD=/경로 bash ... 로 지정
@@ -50,6 +51,8 @@ EOF
   fi
 }
 cuda_libs
+# GPU 메모리 조각화로 생기는 out of memory 를 줄인다 (PyTorch 권장 설정)
+export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
 
 # run_all.sh 는 이 폴더의 raw/, speakers.tsv 를 읽으므로 데이터 폴더로 링크를 건다 (복사하지 않음)
 link() {
