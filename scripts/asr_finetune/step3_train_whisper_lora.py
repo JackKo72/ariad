@@ -33,6 +33,8 @@ from peft import LoraConfig, PeftModel, get_peft_model
 from transformers import (Seq2SeqTrainer, Seq2SeqTrainingArguments, WhisperForConditionalGeneration,
                           WhisperProcessor)
 
+from step4_transcribe import allow_role_tags
+
 PUNCT_RE = re.compile(r"[\s\.,\?\!~·…'\"“”‘’:;\-\(\)\[\]]")
 
 
@@ -267,6 +269,9 @@ def main():
     model.generation_config.task = "transcribe"
     model.generation_config.forced_decoder_ids = None
     model.generation_config.return_timestamps = rich
+    if rich:
+        # 학습 중 평가(generate)에서도 [doctor] 태그를 쓸 수 있게
+        print(f"역할 태그 토큰 suppress 해제: {allow_role_tags(model.generation_config, processor.tokenizer)}")
     model.config.forced_decoder_ids = None
     model.config.use_cache = False
 

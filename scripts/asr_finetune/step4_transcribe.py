@@ -32,6 +32,21 @@ def norm(s):
 
 
 ROLE_SPLIT_RE = re.compile(r"\[(doctor|patient|guardian|staff|unknown)\]")
+ROLE_NAMES = ("doctor", "patient", "guardian", "staff", "unknown")
+
+
+def allow_role_tags(generation_config, tokenizer) -> list[int]:
+    """Whisper 는 받아쓸 때 '[' ']' 같은 기호를 아예 못 쓰게 막아 둔다(suppress_tokens).
+    rich 모델은 [doctor] 같은 역할 태그를 써야 하므로, 태그에 쓰이는 토큰만 막힘을 풀어 준다.
+    (풀지 않으면 '[' 자리에 엉뚱한 글자가 나오고 'doctorctorctor...' 처럼 같은 조각을 반복한다)
+    반환: 이번에 풀어 준 토큰 id 목록"""
+    tag_ids = set()
+    for role in ROLE_NAMES:
+        for prefix in ("", " "):  # 문장 맨 앞 '[doctor]' 와 띄어쓰기 뒤 ' [doctor]' 는 토큰이 다르다
+            tag_ids.update(tokenizer(f"{prefix}[{role}]", add_special_tokens=False).input_ids)
+    old = list(generation_config.suppress_tokens or [])
+    generation_config.suppress_tokens = [t for t in old if t not in tag_ids]
+    return sorted(tag_ids & set(old))
 
 
 def rich_to_segments(chunks):
@@ -90,6 +105,8 @@ def load_asr(adapter=None, base=None, vocab=None):
         model = WhisperForConditionalGeneration.from_pretrained(base_name, torch_dtype=dtype)
     model.to(device).eval()
 
+    if rich:
+        print(f"역할 태그 토큰 suppress 해제: {allow_role_tags(model.generation_config, processor.tokenizer)}")
     gen = {"language": "korean", "task": "transcribe"}
     if vocab:
         terms = open(vocab, encoding="utf-8").read().strip()

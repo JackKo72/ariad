@@ -159,6 +159,26 @@ def test_rich_output_to_ariad_segments():
     assert segs[1]["end"] == segs[2]["start"]
 
 
+def test_role_tag_tokens_are_released_from_whisper_suppress_list():
+    """Whisper suppresses '[' and ']' by default; a rich model must be able to emit [doctor]."""
+    ns = _load_functions(FINETUNE_DIR / "step4_transcribe.py", {"allow_role_tags"}, {"ROLE_NAMES"})
+    vocab = {"[": 58, "]": 60, " [": 685}
+
+    class FakeTokenizer:  # '[doctor]' -> '[' 'doctor' ']' ; ' [doctor]' -> ' [' 'doctor' ']'
+        def __call__(self, text, add_special_tokens=False):
+            pieces = re.findall(r" ?\[|\]|[a-z]+", text)
+            return type("Enc", (), {"input_ids": [vocab.setdefault(p, 1000 + len(vocab)) for p in pieces]})()
+
+    class Cfg:
+        suppress_tokens = [1, 58, 60, 90, 685]
+
+    cfg = Cfg()
+    assert ns["allow_role_tags"](cfg, FakeTokenizer()) == [58, 60, 685]
+    assert cfg.suppress_tokens == [1, 90]  # 다른 기호는 그대로 막아 둠
+    cfg.suppress_tokens = None
+    assert ns["allow_role_tags"](cfg, FakeTokenizer()) == [] and cfg.suppress_tokens == []
+
+
 def test_draft_answer_round_trips_into_gold(registry):
     ns = _load_functions(FINETUNE_DIR / "step6_apply_all.py", {"mmss", "draft_answer"}, {"DRAFT_ROLE"})
     draft = ns["draft_answer"]([{"role": "doctor", "start": 3.2, "text": "오늘 좀 어떠세요?"},
