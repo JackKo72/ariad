@@ -338,7 +338,9 @@ class SherpaOnnxASRProvider:
                     provider=self._provider,
                 )
 
-            recognizer_auto = new_recognizer("")
+            # ko_only never touches the auto recognizer; building it anyway
+            # doubles RAM (two large-v3 copies) and OOMs an 8 GB machine.
+            recognizer_auto = new_recognizer("") if self._ko_mode == "auto_then_ko" else None
             recognizer_ko = new_recognizer("ko")
 
             vad_config = build_vad_config(self._models_dir, self._provider)

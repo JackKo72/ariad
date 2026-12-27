@@ -199,10 +199,10 @@ def test_ensure_models_loaded_builds_the_heavy_models_only_once(tmp_path):
             del sys.modules["sherpa_onnx"]
 
     assert fake_sherpa_onnx.OfflineSpeakerDiarization.call_count == 1
-    assert fake_sherpa_onnx.OfflineRecognizer.from_whisper.call_count == 2  # auto + ko, once each
+    assert fake_sherpa_onnx.OfflineRecognizer.from_whisper.call_count == 1  # ko only (default ko_only mode)
     assert fake_sherpa_onnx.VadModelConfig.call_count == 1
     assert provider._diarizer is not None
-    assert provider._recognizer_auto is not None
+    assert provider._recognizer_auto is None  # unused in ko_only, not built
     assert provider._recognizer_ko is not None
     assert provider._vad_config is not None
 
