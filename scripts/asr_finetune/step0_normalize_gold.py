@@ -271,6 +271,54 @@ def parse_answer(text, coder):
     return segs
 
 
+# ---------------------------------------------------------------------------
+# 이름(시간) 줄 + 다음 줄 발화 양식 (삼성 녹음 앱 전사와 같은 모양)
+#   마효일 (00:07)          고동균 의사: 00:01        환자:00:28
+#   9월 9일 얼마 안 됐네?    안녕하세요                 아파요
+# -> "마효일 (00:07): 9월 9일 얼마 안 됐네?" 처럼 한 줄로 합쳐서 기존 파서가 읽게 한다.
+# ---------------------------------------------------------------------------
+HEADER_RE = re.compile(r"^(?P<label>[가-힣]+(?:\s*\d+)?(?:\s+[가-힣]+(?:\s*\d+)?)?)\s*[:：]?\s*"
+                       r"\(?\s*(?<!\d)(?P<m>\d{1,2}):(?P<s>\d{2})\s*\)?\s*[:：]?$")
+INLINE_LABEL_RE = re.compile(r"^[가-힣]{1,6}\d*\s*(?:\(\s*\d{1,2}:\d{2}\s*\))?\s*[:：]")
+ROLE_TOKEN_RE = re.compile(rf"^({'|'.join(ROLE_WORDS)})\s*\d*$")
+
+
+def header_label(label, registry):
+    """이름 줄의 라벨 -> 화자 라벨. 등록된 이름, 역할 단어, '이름 + 역할 단어'만 인정한다
+    ('그래요 (00:30)' 같은 짧은 본문을 새 화자로 잘못 만들지 않게)."""
+    tokens = label.split()
+    for t in tokens:
+        if registry.knows(t):
+            return t
+    if len(tokens) == 1 and ROLE_TOKEN_RE.match(tokens[0]):
+        return tokens[0]
+    if len(tokens) == 2 and NAME_RE.fullmatch(tokens[0]) and ROLE_TOKEN_RE.match(tokens[1]):
+        return tokens[0]
+    return None
+
+
+def merge_header_lines(text, registry):
+    lines, out, i = text.splitlines(), [], 0
+    while i < len(lines):
+        m = HEADER_RE.match(lines[i].strip())
+        label = header_label(m.group("label"), registry) if m else None
+        if not label:
+            out.append(lines[i])
+            i += 1
+            continue
+        body, i = [], i + 1
+        while i < len(lines):            # 빈 줄이나 다음 화자 줄이 나올 때까지가 이 사람의 발화
+            ln = lines[i].strip()
+            nxt = HEADER_RE.match(ln)
+            if (not ln or ln.startswith("--") or INLINE_LABEL_RE.match(ln)
+                    or (nxt and header_label(nxt.group("label"), registry))):
+                break
+            body.append(ln)
+            i += 1
+        out.append(f"{label} ({int(m.group('m')):02d}:{m.group('s')}): {' '.join(body)}".rstrip())
+    return "\n".join(out)
+
+
 def detect_format(text):
     """줄 머리가 역할 단어면 answer, 구분선(------)이나 이름 라벨이 많으면 rounds."""
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
@@ -283,6 +331,7 @@ def detect_format(text):
 
 def to_gold(text, fmt, name, registry):
     fmt = detect_format(text) if fmt == "auto" else fmt
+    text = merge_header_lines(text, registry)   # 양식 판별은 원문 그대로 한 뒤에 합친다
     coder = SpeakerCoder(registry)
     segs = parse_rounds(text, coder) if fmt == "rounds" else parse_answer(text, coder)
     segs = [s for s in segs if s["text"] or s["noise"]]

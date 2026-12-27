@@ -188,3 +188,57 @@ def test_read_text_any_accepts_common_korean_windows_encodings(tmp_path, encodin
     path = tmp_path / "sample_answer.txt"
     path.write_bytes(text.encode(encoding))
     assert step0.read_text_any(path) == text
+
+
+HEADER_ANSWER = """이몽룡 (00:07)
+9월 9일 얼마 안 됐네?
+
+홍길동 (00:09)
+네.
+
+이몽룡 (00:10)
+오늘이 며칠이더라?
+CSF 태핑 했고
+
+보호자: 언제 퇴원해요?
+그래요 (00:30)
+"""
+
+HEADER_SAMSUNG = """홍길동 의사: 00:01
+오른손이 떨려요?
+
+환자: 00:07
+네 3월부터요
+
+환자00:28
+가만히 있으면 떨려요
+
+김철수 의사 00:40
+MRI 찍을게요
+"""
+
+
+def test_header_line_then_text_is_read_as_one_utterance(registry):
+    """'이름 (mm:ss)' 줄 다음 줄에 발화가 오는 양식: 앞부분을 버리지 않는다."""
+    reg, _ = registry
+    gold = step0.to_gold(HEADER_ANSWER, "auto", "h", reg)
+    segs = [(s["speaker"], s["text"], s["approx_start"]) for s in gold["segments"]]
+    assert segs[0] == ("DR02", "9월 9일 얼마 안 됐네?", 7)
+    assert segs[1] == ("DR01", "네.", 9)
+    assert segs[2][1] == "오늘이 며칠이더라? CSF 태핑 했고" and segs[2][2] == 10
+    assert segs[3][0].startswith("GUARD")
+    # 등록되지 않은 짧은 본문 + 시간은 새 화자로 만들지 않는다
+    assert all("그래요" not in c for c in reg.people)
+    assert not [w for w in gold["warnings"] if "화자 라벨 전" in w and "line 1:" in w]
+
+
+def test_samsung_style_name_role_time_headers(registry):
+    """'이름 의사: 00:01' / '환자00:28' 줄: 이름은 등록 코드, 숫자가 이름에 붙지 않는다."""
+    reg, _ = registry
+    gold = step0.to_gold(HEADER_SAMSUNG, "auto", "s", reg)
+    segs = [(s["speaker"], s["role"], s["text"], s["approx_start"]) for s in gold["segments"]]
+    assert segs[0] == ("DR01", "doctor", "오른손이 떨려요?", 1)
+    assert segs[1][1:] == ("patient", "네 3월부터요", 7)
+    assert segs[2][1:] == ("patient", "가만히 있으면 떨려요", 28)
+    assert segs[3][1] == "doctor" and segs[3][3] == 40      # 새 이름 + 역할 단어
+    assert not [w for w in gold["warnings"] if "역할을 모름" in w]
