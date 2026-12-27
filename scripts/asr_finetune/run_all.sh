@@ -61,7 +61,8 @@ fi
 
 # ---------------------------------------------------------------------------
 # STAGE 3: 최종 모델 + 실제 적용
-#   1) stage1/stage2 중 채택할 쪽을 숫자로 고름 (용어 인식률이 오르고 CER 이 0.5%p 넘게 나빠지지 않으면 stage2)
+#   1) stage1/stage2 중 채택할 쪽을 숫자로 고름 (용어 인식률이 오르고 CER 이 0.5%p 넘게 나빠지지 않거나,
+#      용어는 같거나 낫고 CER 이 더 좋으면 stage2). 고른 쪽도 원본보다 CER 이 나쁘면 중단
 #   2) 그 레시피(epoch = 평가에서 찾은 best_epoch)로 평가 녹음까지 전부 넣어 다시 학습 -> out/final
 #   3) step6: 원본 vs 학습 모델 비교 리포트(평가 모델 기준) + 녹음 전체 정리된 전사본(final 기준)
 # ---------------------------------------------------------------------------
@@ -73,9 +74,13 @@ try:
 except FileNotFoundError:
     r2 = None
 pick = "stage1"
-if r2 and (r2.get("finetuned_term_recall") or 0) > (r1.get("finetuned_term_recall") or 0) \
-        and r2["finetuned_cer"] <= r1["finetuned_cer"] + 0.005:
-    pick = "stage2"
+if r2:
+    t1, t2 = r1.get("finetuned_term_recall") or 0, r2.get("finetuned_term_recall") or 0
+    # stage2 채택: 용어가 더 잘 들리고 CER 이 0.5%p 넘게 나빠지지 않거나,
+    #              용어는 같거나 낫고 CER 이 더 좋을 때
+    if (t2 > t1 and r2["finetuned_cer"] <= r1["finetuned_cer"] + 0.005) \
+            or (t2 >= t1 and r2["finetuned_cer"] < r1["finetuned_cer"]):
+        pick = "stage2"
 # 학습 모델이 원본보다 못 받아쓰면 최종 학습·적용을 하지 않는다 (망가진 모델이 draft 에 쓰이지 않게)
 best = r2 if pick == "stage2" else r1
 if best["finetuned_cer"] > r1["baseline_cer"]:
