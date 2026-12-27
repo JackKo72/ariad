@@ -24,6 +24,33 @@ PY=${PY:-python}
 CALLER=$PWD   # 상대 경로는 명령을 실행한 위치 기준
 cd "$HERE"
 
+# faster-whisper(CTranslate2)는 GPU에서 libcublas.so.12, libcudnn을 LD_LIBRARY_PATH로 찾는다.
+# pip로 설치한 nvidia-cublas-cu12 / nvidia-cudnn-cu12 폴더를 python 실행 전에 경로에 넣는다
+# (apps/api/app/providers/parallel_asr.py 의 _ensure_cuda_libs_on_path 와 같은 폴더).
+cuda_libs() {
+  local dirs
+  dirs=$("$PY" - <<'EOF' 2>/dev/null || true
+import importlib.util
+out = []
+for m in ("nvidia.cublas.lib", "nvidia.cudnn.lib"):
+    try:
+        s = importlib.util.find_spec(m)
+    except Exception:
+        s = None
+    if s and s.submodule_search_locations:
+        out += list(s.submodule_search_locations)
+print(":".join(out))
+EOF
+)
+  if [ -n "$dirs" ] && ls ${dirs//:/ } 2>/dev/null | grep -q 'libcublas.so.12'; then
+    export LD_LIBRARY_PATH="$dirs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  else
+    echo ">>> GPU용 libcublas.so.12를 찾지 못함. GPU에서 오류가 나면 먼저 설치하세요:"
+    echo '    pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"'
+  fi
+}
+cuda_libs
+
 # run_all.sh 는 이 폴더의 raw/, speakers.tsv 를 읽으므로 데이터 폴더로 링크를 건다 (복사하지 않음)
 link() {
   [ -e "$GOLD/$1" ] || { echo "없음: $GOLD/$1"; exit 1; }
