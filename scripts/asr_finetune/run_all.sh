@@ -87,6 +87,7 @@ if [ "$PICK" = "stage2" ]; then
       --lr 3e-5 --epochs "$E2" --out out/final_s2
   FINAL=out/final_s2/best
 fi
+echo "$FINAL" > out/current_model.txt   # asr_loop.sh draft 가 이 모델로 전사한다
 echo "=== STEP6 실제 적용: 비교 리포트($PICK) + 녹음 전체 전사본($FINAL)"
 python step6_apply_all.py --adapter "$FINAL" --compare_adapter "out/$PICK/best" \
     --eval_sources "${EVAL_SOURCES:-}" --glossary glossary.tsv --vocab vocab.txt --out out/apply

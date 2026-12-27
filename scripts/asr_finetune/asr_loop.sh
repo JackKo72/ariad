@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# 정답지 학습 루프를 명령 4개로 돌린다. 레포 어디서 실행해도 된다.
+#
+#   bash scripts/asr_finetune/asr_loop.sh draft 261122_172242 [화자수]
+#       draft/261122_172242.m4a -> draft/261122_172242_whisper.txt
+#       학습한 모델이 있으면 그 모델로, 없으면 원본 faster-whisper(transcribe_for_review.py)로 전사
+#   bash scripts/asr_finetune/asr_loop.sh check
+#       raw/ 의 정답지 형식 검사 + 음성 정렬 (run_all.sh STAGE 0). 정답지를 넣을 때마다
+#   bash scripts/asr_finetune/asr_loop.sh train
+#       학습해서 원본과 점수 비교 (STAGE 1). 평가 녹음은 asr-gold/eval_sources.txt 에서 읽음
+#   bash scripts/asr_finetune/asr_loop.sh final
+#       점수가 좋아졌을 때 전체 데이터로 최종 학습 (STAGE 3). 이후 draft 는 이 모델을 씀
+#
+# 데이터 폴더: 기본 <레포>/data/asr-gold (draft/, raw/, speakers.tsv, eval_sources.txt)
+#              다른 곳이면 ASR_GOLD=/경로 bash ... 로 지정
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+SELF="$HERE/$(basename "$0")"
+REPO=$(cd "$HERE/../.." && pwd)
+GOLD=${ASR_GOLD:-$REPO/data/asr-gold}
+PY=${PY:-python}
+cd "$HERE"
+
+# run_all.sh 는 이 폴더의 raw/, speakers.tsv 를 읽으므로 데이터 폴더로 링크를 건다 (복사하지 않음)
+link() {
+  [ -e "$GOLD/$1" ] || { echo "없음: $GOLD/$1"; exit 1; }
+  [ -L "$1" ] || [ -e "$1" ] || ln -s "$GOLD/$1" "$1"
+}
+
+need_gold() {
+  ls raw/*.answer.txt raw/*.txt >/dev/null 2>&1 || { echo "정답지 없음: $GOLD/raw 에 <녹음>.answer.txt 와 오디오를 넣으세요" >&2; exit 1; }
+}
+
+eval_sources() {
+  [ -s "$GOLD/eval_sources.txt" ] || { echo "평가 녹음 이름을 $GOLD/eval_sources.txt 에 한 줄로 쓰세요 (예: 261122_172242,261201_093000)" >&2; exit 1; }
+  tr -d ' \n\r' < "$GOLD/eval_sources.txt"
+}
+
+case "${1:-}" in
+  draft)
+    name=${2:?녹음 이름을 주세요 (예: draft 261122_172242)}
+    audio=$(ls "$GOLD/draft/$name".* 2>/dev/null | grep -v '\.txt$' | head -1 || true)
+    [ -n "$audio" ] || { echo "오디오 없음: $GOLD/draft/$name.*"; exit 1; }
+    out="$GOLD/draft/${name}_whisper.txt"
+    if [ -s out/current_model.txt ]; then
+      model=$(cat out/current_model.txt)
+      echo "=== 학습한 모델($model)로 전사"
+      "$PY" step4_transcribe.py --audio "$audio" --adapter "$model" --vocab vocab.txt --out "$out"
+    else
+      echo "=== 학습한 모델이 아직 없음 -> 원본 faster-whisper로 전사"
+      spk=()
+      [ -n "${3:-}" ] && spk=(--speakers "$3")
+      (cd "$REPO" && "$PY" scripts/transcribe_for_review.py "$audio" --out "$out" ${spk[@]+"${spk[@]}"})
+    fi
+    echo ">>> $out"
+    ;;
+  check)
+    link raw; link speakers.tsv; need_gold
+    STAGE=0 bash run_all.sh
+    ;;
+  train)
+    link raw; link speakers.tsv; need_gold
+    ev=$(eval_sources)
+    EVAL_SOURCES=$ev STAGE=1 bash run_all.sh
+    ;;
+  final)
+    link raw; link speakers.tsv; need_gold
+    ev=$(eval_sources)
+    EVAL_SOURCES=$ev STAGE=3 bash run_all.sh
+    ;;
+  *)
+    sed -n 2,16p "$SELF"; exit 1
+    ;;
+esac

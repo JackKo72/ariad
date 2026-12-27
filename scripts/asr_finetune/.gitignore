@@ -1,5 +1,6 @@
 # 실명·원음·전사본·학습 결과는 절대 커밋하지 않는다 (CLAUDE.md: 테스트에는 합성 데이터만)
 speakers.tsv
+raw
 raw/
 work/
 data/
