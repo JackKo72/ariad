@@ -8,6 +8,8 @@
 #       학습한 모델이 있으면 그 모델로, 없으면 원본 faster-whisper(transcribe_for_review.py)로 전사
 #   bash scripts/asr_finetune/asr_loop.sh draft-all
 #       draft/ 의 오디오를 한 번에 전사. 이미 _whisper.txt 가 있거나 raw/ 에 정답지가 있는 녹음은 건너뜀
+#   bash scripts/asr_finetune/asr_loop.sh pending
+#       draft/ 에서 아직 raw/ 에 정답지가 없는 녹음과, 각각 오디오·_original.txt(삼성)·_whisper.txt 가 있는지 표시
 #   bash scripts/asr_finetune/asr_loop.sh check
 #       raw/ 의 정답지 형식 검사 + 음성 정렬 (run_all.sh STAGE 0). 정답지를 넣을 때마다
 #   bash scripts/asr_finetune/asr_loop.sh train
@@ -72,6 +74,11 @@ eval_sources() {
   tr -d '\r' < "$GOLD/eval_sources.txt" | head -1 | sed 's/[[:space:]]*,[[:space:]]*/,/g; s/^[[:space:]]*//; s/[[:space:]]*$//'
 }
 
+# raw/ 에 이 녹음의 정답지가 있나 (이름이 정확히 같아야 함)
+has_gold() {
+  [ -e "$GOLD/raw/$1.answer.txt" ] || [ -e "$GOLD/raw/${1}_answer.txt" ] || [ -e "$GOLD/raw/$1.txt" ]
+}
+
 # 오디오 1개 -> <같은 폴더>/<이름>_whisper.txt
 transcribe_one() {
   local audio=$1 name=$2 spk_n=${3:-}
@@ -112,7 +119,7 @@ case "${1:-}" in
       if [ -s "$GOLD/draft/${name}_whisper.txt" ]; then
         echo "--- 건너뜀(이미 전사함): $name"; skip_n=$((skip_n + 1)); continue
       fi
-      if [ -e "$GOLD/raw/$name.answer.txt" ] || [ -e "$GOLD/raw/${name}_answer.txt" ] || [ -e "$GOLD/raw/$name.txt" ]; then
+      if has_gold "$name"; then
         echo "--- 건너뜀(정답지 있음): $name"; skip_n=$((skip_n + 1)); continue
       fi
       if transcribe_one "$audio" "$name"; then done_n=$((done_n + 1)); else fail+=("$name"); fi
@@ -121,6 +128,28 @@ case "${1:-}" in
     echo "=== 전사 ${done_n}개, 건너뜀 ${skip_n}개, 실패 ${#fail[@]}개"
     for n in "${fail[@]+"${fail[@]}"}"; do echo "    실패: $n"; done
     [ ${#fail[@]} -eq 0 ]
+    ;;
+  pending)
+    declare -A seen=()
+    shopt -s nullglob
+    for f in "$GOLD"/draft/*; do
+      n=$(basename "$f")
+      n=$(printf '%s' "$n" | sed -E 's/(_original|_whisper|_claude)\.txt$//; s/\.(answer\.txt|hl_candidates\.tsv)$//; s/\.(m4a|wav|mp3|aac|flac|ogg)$//I')
+      seen[$n]=1
+    done
+    shopt -u nullglob
+    left=0
+    while IFS= read -r n; do
+      [ -n "$n" ] || continue
+      has_gold "$n" && continue
+      a=X
+      for e in m4a wav mp3 aac flac ogg M4A WAV MP3 AAC FLAC OGG; do [ -e "$GOLD/draft/$n.$e" ] && a=O; done
+      o=X; [ -e "$GOLD/draft/${n}_original.txt" ] && o=O
+      w=X; [ -e "$GOLD/draft/${n}_whisper.txt" ] && w=O
+      echo "정답지 없음: $n   (오디오 $a, 삼성 original $o, whisper $w)"
+      left=$((left + 1))
+    done < <(printf '%s\n' "${!seen[@]}" | sort)
+    echo "=== 남은 녹음 ${left}개 (whisper X 는 draft-all 로 전사)"
     ;;
   check)
     link raw; link speakers.tsv; need_gold
