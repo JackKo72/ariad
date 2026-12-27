@@ -76,10 +76,19 @@ pick = "stage1"
 if r2 and (r2.get("finetuned_term_recall") or 0) > (r1.get("finetuned_term_recall") or 0) \
         and r2["finetuned_cer"] <= r1["finetuned_cer"] + 0.005:
     pick = "stage2"
+# 학습 모델이 원본보다 못 받아쓰면 최종 학습·적용을 하지 않는다 (망가진 모델이 draft 에 쓰이지 않게)
+best = r2 if pick == "stage2" else r1
+if best["finetuned_cer"] > r1["baseline_cer"]:
+    pick = "none"
 print(pick, r1.get("best_epoch", 5), (r2 or {}).get("best_epoch", 2))
 PY
 )
 echo "=== 채택: $PICK  (stage1 best_epoch=$E1, stage2 best_epoch=$E2)"
+if [ "$PICK" = "none" ]; then
+  echo "!!! 학습한 모델의 CER 이 원본보다 나쁨 -> 최종 학습·적용을 건너뜀. out/current_model.txt 도 바꾸지 않음."
+  echo "    out/stage1/best/result.json 의 baseline_cer / finetuned_cer 를 확인하세요."
+  exit 1
+fi
 echo "=== STEP3 / 최종 학습: 평가 녹음까지 전부 사용"
 python step3_train_whisper_lora.py --final --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" \
     --target "$TARGET" --glossary glossary.tsv --lora_r 32 --lr 1e-4 --epochs "$E1" --out out/final_s1
