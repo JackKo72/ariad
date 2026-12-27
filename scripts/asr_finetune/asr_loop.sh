@@ -79,7 +79,13 @@ has_gold() {
   [ -e "$GOLD/raw/$1.answer.txt" ] || [ -e "$GOLD/raw/${1}_answer.txt" ] || [ -e "$GOLD/raw/$1.txt" ]
 }
 
+# transcribe_for_review.py 가 쓰는 sherpa-onnx 모델(apps/api/models, README 참고)이 다 있나
+sherpa_models_ok() {
+  (cd "$REPO/apps/api" && "$PY" -c "import sys; from app.providers.sherpa_onnx_asr import models_available as ok; sys.exit(0 if ok('$REPO/apps/api/models') else 1)") 2>/dev/null
+}
+
 # 오디오 1개 -> <같은 폴더>/<이름>_whisper.txt
+# step4 는 전사 본문을 화면에도 찍으므로 버린다 (본문은 파일에만 남기고, 터미널·tee 로그에는 남기지 않음)
 transcribe_one() {
   local audio=$1 name=$2 spk_n=${3:-}
   local out
@@ -87,7 +93,11 @@ transcribe_one() {
   if [ -s out/current_model.txt ]; then
     model=$(cat out/current_model.txt)
     echo "=== 학습한 모델($model)로 전사: $name"
-    "$PY" step4_transcribe.py --audio "$audio" --adapter "$model" --vocab vocab.txt --out "$out" || return 1
+    "$PY" step4_transcribe.py --audio "$audio" --adapter "$model" --vocab vocab.txt --out "$out" >/dev/null || return 1
+  elif ! sherpa_models_ok; then
+    # apps/api/models(sherpa-onnx 화자분리 모델)를 안 받은 PC: 학습에 쓰는 원본 Whisper 로 전사 (화자 구분 없음)
+    echo "=== 학습한 모델 없음, apps/api/models 도 없음 -> 원본 Whisper(openai/whisper-large-v3-turbo)로 전사: $name"
+    "$PY" step4_transcribe.py --audio "$audio" --base openai/whisper-large-v3-turbo --vocab vocab.txt --out "$out" >/dev/null || return 1
   else
     echo "=== 학습한 모델이 아직 없음 -> 원본 faster-whisper로 전사: $name"
     spk=()
