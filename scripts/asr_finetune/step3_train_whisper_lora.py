@@ -314,6 +314,10 @@ def main():
         per_device_train_batch_size=args.batch,
         per_device_eval_batch_size=args.batch,
         gradient_accumulation_steps=args.grad_accum,
+        # 층마다 입력만 남기고 역전파 때 다시 계산 -> 8GB GPU 에서도 학습 가능 (대신 30% 정도 느려짐).
+        # use_reentrant=False: 본체를 얼린 LoRA 학습에서 기울기가 끊기지 않게 하는 권장 설정
+        gradient_checkpointing=True,
+        gradient_checkpointing_kwargs={"use_reentrant": False},
         learning_rate=args.lr,
         num_train_epochs=args.epochs,
         lr_scheduler_type="linear",
