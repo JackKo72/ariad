@@ -4,6 +4,7 @@ transformers>=4.45
 peft>=0.12
 accelerate
 faster-whisper
+av<19          # av 19에서 faster-whisper가 쓰는 open(metadata_errors=...)가 빠짐 (1.2.1 기준)
 soundfile
 librosa
 numpy
