@@ -6,6 +6,8 @@
 #       draft/음성 261011_092524.m4a -> draft/음성 261011_092524_whisper.txt
 #       이름 대신 파일 경로도 됨. 띄어쓰기가 있으면 따옴표로 감싼다
 #       학습한 모델이 있으면 그 모델로, 없으면 원본 faster-whisper(transcribe_for_review.py)로 전사
+#   bash scripts/asr_finetune/asr_loop.sh draft-all
+#       draft/ 의 오디오를 한 번에 전사. 이미 _whisper.txt 가 있거나 raw/ 에 정답지가 있는 녹음은 건너뜀
 #   bash scripts/asr_finetune/asr_loop.sh check
 #       raw/ 의 정답지 형식 검사 + 음성 정렬 (run_all.sh STAGE 0). 정답지를 넣을 때마다
 #   bash scripts/asr_finetune/asr_loop.sh train
@@ -70,6 +72,24 @@ eval_sources() {
   tr -d '\r' < "$GOLD/eval_sources.txt" | head -1 | sed 's/[[:space:]]*,[[:space:]]*/,/g; s/^[[:space:]]*//; s/[[:space:]]*$//'
 }
 
+# 오디오 1개 -> <같은 폴더>/<이름>_whisper.txt
+transcribe_one() {
+  local audio=$1 name=$2 spk_n=${3:-}
+  local out
+  out="$(dirname "$audio")/${name}_whisper.txt"
+  if [ -s out/current_model.txt ]; then
+    model=$(cat out/current_model.txt)
+    echo "=== 학습한 모델($model)로 전사: $name"
+    "$PY" step4_transcribe.py --audio "$audio" --adapter "$model" --vocab vocab.txt --out "$out" || return 1
+  else
+    echo "=== 학습한 모델이 아직 없음 -> 원본 faster-whisper로 전사: $name"
+    spk=()
+    [ -n "$spk_n" ] && spk=(--speakers "$spk_n")
+    (cd "$REPO" && "$PY" scripts/transcribe_for_review.py "$audio" --out "$out" ${spk[@]+"${spk[@]}"}) || return 1
+  fi
+  echo ">>> $out"
+}
+
 case "${1:-}" in
   draft)
     arg=${2:?녹음 이름이나 파일 경로를 주세요 (예: draft "음성 261011_092524")}
@@ -82,18 +102,25 @@ case "${1:-}" in
       audio=$(ls "$GOLD/draft/$name".* 2>/dev/null | grep -v '\.txt$' | head -1 || true)
       [ -n "$audio" ] || { echo "오디오 없음: $GOLD/draft/$name.*"; exit 1; }
     fi
-    out="$(dirname "$audio")/${name}_whisper.txt"
-    if [ -s out/current_model.txt ]; then
-      model=$(cat out/current_model.txt)
-      echo "=== 학습한 모델($model)로 전사"
-      "$PY" step4_transcribe.py --audio "$audio" --adapter "$model" --vocab vocab.txt --out "$out"
-    else
-      echo "=== 학습한 모델이 아직 없음 -> 원본 faster-whisper로 전사"
-      spk=()
-      [ -n "${3:-}" ] && spk=(--speakers "$3")
-      (cd "$REPO" && "$PY" scripts/transcribe_for_review.py "$audio" --out "$out" ${spk[@]+"${spk[@]}"})
-    fi
-    echo ">>> $out"
+    transcribe_one "$audio" "$name" "${3:-}"
+    ;;
+  draft-all)
+    done_n=0; skip_n=0; fail=()
+    shopt -s nullglob nocaseglob
+    for audio in "$GOLD"/draft/*.{m4a,wav,mp3,aac,flac,ogg}; do
+      name=$(basename "$audio"); name=${name%.*}
+      if [ -s "$GOLD/draft/${name}_whisper.txt" ]; then
+        echo "--- 건너뜀(이미 전사함): $name"; skip_n=$((skip_n + 1)); continue
+      fi
+      if [ -e "$GOLD/raw/$name.answer.txt" ] || [ -e "$GOLD/raw/${name}_answer.txt" ] || [ -e "$GOLD/raw/$name.txt" ]; then
+        echo "--- 건너뜀(정답지 있음): $name"; skip_n=$((skip_n + 1)); continue
+      fi
+      if transcribe_one "$audio" "$name"; then done_n=$((done_n + 1)); else fail+=("$name"); fi
+    done
+    shopt -u nullglob nocaseglob
+    echo "=== 전사 ${done_n}개, 건너뜀 ${skip_n}개, 실패 ${#fail[@]}개"
+    for n in "${fail[@]+"${fail[@]}"}"; do echo "    실패: $n"; done
+    [ ${#fail[@]} -eq 0 ]
     ;;
   check)
     link raw; link speakers.tsv; need_gold
