@@ -57,6 +57,21 @@ OFFSET_RE = re.compile(r"(\d+)\s*분\s*(\d+)\s*초")
 ANNOT_RE = re.compile(r"\(([^)]*)\)")                       # 시간이 아닌 괄호 = 주석
 
 
+def read_text_any(path):
+    """정답지·화자 등록부를 인코딩에 상관없이 읽는다.
+    메모장/Excel '유니코드' 저장(UTF-16), BOM 붙은 UTF-8, 한글 Windows 기본(CP949)을 모두 받는다."""
+    raw = Path(path).read_bytes()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16")
+    if raw[:3] == b"\xef\xbb\xbf":
+        return raw[3:].decode("utf-8")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        print(f"  note: {Path(path).name} 은 UTF-8이 아니어서 CP949(한글 Windows)로 읽음", file=sys.stderr)
+        return raw.decode("cp949")
+
+
 def clean_text(t):
     """주석 괄호는 notes 로 빼고 본문에서 지운다. 남는 건 '실제로 말한 것'만."""
     notes = [n.strip() for n in ANNOT_RE.findall(t) if n.strip()]
@@ -91,7 +106,7 @@ class SpeakerRegistry:
         self.people = {}      # 이름 -> (역할, 코드)
         self.added = []
         if self.path and self.path.exists():
-            for ln in self.path.read_text(encoding="utf-8").splitlines():
+            for ln in read_text_any(self.path).splitlines():
                 if not ln.strip() or ln.startswith("#"):
                     continue
                 cols = [c.strip() for c in ln.split("\t")]
@@ -318,7 +333,7 @@ def main():
     src = Path(args.txt)
     name = args.name or src.name.split(".")[0]
     registry = SpeakerRegistry(args.speakers)
-    gold = to_gold(src.read_text(encoding="utf-8"), args.format, name, registry)
+    gold = to_gold(read_text_any(src), args.format, name, registry)
     registry.save()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

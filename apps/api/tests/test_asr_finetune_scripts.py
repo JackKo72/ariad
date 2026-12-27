@@ -179,3 +179,12 @@ def test_voice_register_trims_and_merges_short_turns():
     assert len(clips) == 2
     assert clips[0] == [(0.3, 13.7)]
     assert sum(e - s for s, e in clips[1]) >= 10
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-8-sig", "utf-8", "cp949"])
+def test_read_text_any_accepts_common_korean_windows_encodings(tmp_path, encoding):
+    """메모장/Excel에서 저장한 정답지(UTF-16, BOM UTF-8, CP949)도 STEP0이 읽는다."""
+    text = "의사: 오늘 어떠세요? (00:15)\n환자: 손이 떨려요.\n"
+    path = tmp_path / "sample_answer.txt"
+    path.write_bytes(text.encode(encoding))
+    assert step0.read_text_any(path) == text
