@@ -259,7 +259,10 @@ def main():
     eval_ds = WavDataset(eval_rows, processor, augment=False, glossary=glossary, field=field)
 
     # 3) 모델 + LoRA
-    model = WhisperForConditionalGeneration.from_pretrained(args.model)
+    # 학습은 float32 가중치로 한다 (fp16/bf16 은 Trainer 가 계산할 때만 씀).
+    # transformers 5.x 는 기본이 dtype="auto"(모델 설정의 float16)라서 명시하지 않으면
+    # 입력(float32)과 가중치(Half)가 어긋난다. torch_dtype 은 4.x 이름이고 5.x 에서도 받는다.
+    model = WhisperForConditionalGeneration.from_pretrained(args.model, torch_dtype=torch.float32)
     model.generation_config.language = "korean"
     model.generation_config.task = "transcribe"
     model.generation_config.forced_decoder_ids = None
