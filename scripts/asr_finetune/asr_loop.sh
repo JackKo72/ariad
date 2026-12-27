@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# 정답지 학습 루프를 명령 4개로 돌린다. 레포 어디서 실행해도 된다.
+# 정답지 학습 루프를 명령 4개로 돌린다. 레포 맨 위 폴더(~/ariad/ariad)에서 실행한다.
+# 정답지 이름: <녹음>.answer.txt 또는 <녹음>_answer.txt, 오디오는 <녹음>.m4a/.wav (이름이 정확히 같아야 함)
 #
-#   bash scripts/asr_finetune/asr_loop.sh draft 261122_172242 [화자수]
-#       draft/261122_172242.m4a -> draft/261122_172242_whisper.txt
+#   bash scripts/asr_finetune/asr_loop.sh draft "음성 261011_092524" [화자수]
+#       draft/음성 261011_092524.m4a -> draft/음성 261011_092524_whisper.txt
+#       이름 대신 파일 경로도 됨. 띄어쓰기가 있으면 따옴표로 감싼다
 #       학습한 모델이 있으면 그 모델로, 없으면 원본 faster-whisper(transcribe_for_review.py)로 전사
 #   bash scripts/asr_finetune/asr_loop.sh check
 #       raw/ 의 정답지 형식 검사 + 음성 정렬 (run_all.sh STAGE 0). 정답지를 넣을 때마다
@@ -19,6 +21,7 @@ SELF="$HERE/$(basename "$0")"
 REPO=$(cd "$HERE/../.." && pwd)
 GOLD=${ASR_GOLD:-$REPO/data/asr-gold}
 PY=${PY:-python}
+CALLER=$PWD   # 상대 경로는 명령을 실행한 위치 기준
 cd "$HERE"
 
 # run_all.sh 는 이 폴더의 raw/, speakers.tsv 를 읽으므로 데이터 폴더로 링크를 건다 (복사하지 않음)
@@ -28,20 +31,28 @@ link() {
 }
 
 need_gold() {
-  ls raw/*.answer.txt raw/*.txt >/dev/null 2>&1 || { echo "정답지 없음: $GOLD/raw 에 <녹음>.answer.txt 와 오디오를 넣으세요" >&2; exit 1; }
+  compgen -G 'raw/*.txt' >/dev/null || { echo "정답지 없음: $GOLD/raw 에 <녹음>.answer.txt 와 오디오를 넣으세요" >&2; exit 1; }
 }
 
 eval_sources() {
   [ -s "$GOLD/eval_sources.txt" ] || { echo "평가 녹음 이름을 $GOLD/eval_sources.txt 에 한 줄로 쓰세요 (예: 261122_172242,261201_093000)" >&2; exit 1; }
-  tr -d ' \n\r' < "$GOLD/eval_sources.txt"
+  # 이름 안의 띄어쓰기는 살리고, 쉼표 앞뒤 공백과 줄바꿈만 지운다 ("0917 김영은 회진, KJH_260918_133250")
+  tr -d '\r' < "$GOLD/eval_sources.txt" | head -1 | sed 's/[[:space:]]*,[[:space:]]*/,/g; s/^[[:space:]]*//; s/[[:space:]]*$//'
 }
 
 case "${1:-}" in
   draft)
-    name=${2:?녹음 이름을 주세요 (예: draft 261122_172242)}
-    audio=$(ls "$GOLD/draft/$name".* 2>/dev/null | grep -v '\.txt$' | head -1 || true)
-    [ -n "$audio" ] || { echo "오디오 없음: $GOLD/draft/$name.*"; exit 1; }
-    out="$GOLD/draft/${name}_whisper.txt"
+    arg=${2:?녹음 이름이나 파일 경로를 주세요 (예: draft "음성 261011_092524")}
+    p=$arg; [ "${p#/}" = "$p" ] && p="$CALLER/$p"
+    if [ -f "$p" ]; then                         # 파일 경로를 준 경우
+      audio=$(cd "$(dirname "$p")" && pwd)/$(basename "$p")
+      name=$(basename "$arg"); name=${name%.*}
+    else                                         # 이름만 준 경우: draft/ 에서 찾는다
+      name=$arg
+      audio=$(ls "$GOLD/draft/$name".* 2>/dev/null | grep -v '\.txt$' | head -1 || true)
+      [ -n "$audio" ] || { echo "오디오 없음: $GOLD/draft/$name.*"; exit 1; }
+    fi
+    out="$(dirname "$audio")/${name}_whisper.txt"
     if [ -s out/current_model.txt ]; then
       model=$(cat out/current_model.txt)
       echo "=== 학습한 모델($model)로 전사"

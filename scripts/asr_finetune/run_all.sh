@@ -21,8 +21,10 @@ PROMPT="$(cat vocab.txt)"
 
 if [ "$STAGE" -le 0 ]; then
   for txt in raw/*.txt; do
-    name=$(basename "$txt"); name=${name%%.*}          # 0917.txt / er_01.answer.txt -> 0917 / er_01
-    audio=$(ls raw/"$name".* | grep -v '\.txt$' | head -1)
+    # 0917.txt / er_01.answer.txt / "0917 김영은 회진_answer.txt" -> 0917 / er_01 / "0917 김영은 회진"
+    name=$(basename "$txt"); name=${name%.txt}; name=${name%.answer}; name=${name%_answer}
+    audio=$(ls raw/"$name".* 2>/dev/null | grep -v '\.txt$' | head -1 || true)
+    if [ -z "$audio" ]; then echo ">>> [$name] 같은 이름의 오디오가 없어 건너뜀 (raw/$name.m4a 등)"; continue; fi
     echo "=== [$name] STEP0 정답지 통합 (양식 자동 판별, 이름 -> 익명 코드)"
     python step0_normalize_gold.py "$txt" --name "$name" --speakers speakers.tsv --out work --write_txt
     echo "=== [$name] STEP2 정렬 + 조각내기 + 화자라벨(RTTM) + rich 라벨"
