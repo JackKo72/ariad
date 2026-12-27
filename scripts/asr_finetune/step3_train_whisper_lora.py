@@ -301,13 +301,17 @@ def main():
             out["term_count"] = need
         return out
 
+    # transformers 5.x 에서 warmup_ratio 가 없어지고 warmup_steps 에 0~1 소수(비율)를 넣게 바뀜. 4.x 는 warmup_ratio.
+    import dataclasses
+    has_ratio = "warmup_ratio" in {f.name for f in dataclasses.fields(Seq2SeqTrainingArguments)}
+    warmup = {"warmup_ratio": 0.1} if has_ratio else {"warmup_steps": 0.1}
     targs = Seq2SeqTrainingArguments(
         output_dir=args.out,
+        **warmup,
         per_device_train_batch_size=args.batch,
         per_device_eval_batch_size=args.batch,
         gradient_accumulation_steps=args.grad_accum,
         learning_rate=args.lr,
-        warmup_ratio=0.1,
         num_train_epochs=args.epochs,
         lr_scheduler_type="linear",
         weight_decay=0.01,
