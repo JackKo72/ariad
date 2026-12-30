@@ -357,5 +357,28 @@ def test_bench_table_warns_when_term_lists_differ(tmp_path):
             {"baseline_cer": 0.26, "finetuned_cer": 0.2, "term_count": 40, "glossary": "x", "eval_glossary": ev}))
     out = bench_runs.table([str(tmp_path / "a"), str(tmp_path / "b")])
     assert "0.2000" in out and "result.json 없음" in out and "!!!" in out
+    assert "평가 녹음: None" in out   # eval_sources 기록이 없는 옛 결과도 표는 나옴
     out_same = bench_runs.table([str(tmp_path / "a")])
     assert "!!!" not in out_same
+
+
+# --- 평가 녹음 무작위 선택 (pick_eval.py) ---
+import pick_eval  # noqa: E402
+
+
+def test_pick_eval_is_reproducible_by_seed_and_keeps_training_data(tmp_path):
+    names = [f"rec{i:02d}" for i in range(13)]
+    a = pick_eval.pick(names, 0.3, 42)
+    assert a == pick_eval.pick(list(reversed(names)), 0.3, 42)   # 같은 seed -> 같은 녹음 (입력 순서 무관)
+    assert len(a) == 4 and a == sorted(a) and set(a) <= set(names)  # 13 x 0.3 = 3.9 -> 4
+    assert any(pick_eval.pick(names, 0.3, s) != a for s in range(1, 6))  # seed 를 바꾸면 달라짐
+    assert pick_eval.pick(["x", "y"], 0.9, 1) in (["x"], ["y"])   # 학습용 최소 1개 남김
+    with pytest.raises(ValueError):
+        pick_eval.pick(["only"], 0.3, 42)
+
+
+def test_pick_eval_names_follow_run_all_rules(tmp_path):
+    for f in ("0917 회진_answer.txt", "0917 회진.m4a", "er_01.answer.txt", "er_01.WAV",
+              "plain.txt", "plain.m4a", "no_audio.answer.txt", "[x]rec.txt", "[x]rec.m4a"):
+        (tmp_path / f).write_text("x", encoding="utf-8")
+    assert pick_eval.recording_names(tmp_path) == ["0917 회진", "[x]rec", "er_01", "plain"]

@@ -13,9 +13,12 @@
 #   bash scripts/asr_finetune/asr_loop.sh check
 #       raw/ 의 정답지 형식 검사 + 음성 정렬 (run_all.sh STAGE 0). 정답지를 넣을 때마다
 #   bash scripts/asr_finetune/asr_loop.sh train
-#       학습해서 원본과 점수 비교 (STAGE 1). 평가 녹음은 asr-gold/eval_sources.txt 에서 읽음
+#       학습해서 원본과 점수 비교 (STAGE 1). 평가 녹음은 raw/ 녹음의 30% 를 seed 로 무작위 선택
+#       (SEED=42 기본: 같은 seed·같은 raw/ 면 같은 녹음 -> 실험끼리 같은 시험지. SEED=7 처럼 바꾸면 다른 녹음)
+#       EVAL_FRAC=0.3 으로 비율, EVAL_SOURCES="이름1,이름2" 로 직접 지정도 가능
 #   bash scripts/asr_finetune/asr_loop.sh final
 #       점수가 좋아졌을 때 전체 데이터로 최종 학습 (STAGE 3). 이후 draft 는 이 모델을 씀
+#       비교 리포트의 평가 녹음은 같은 OUT 의 train 때 고른 목록을 그대로 씀
 #   GPU 메모리가 8GB 안팎이면 train/final 앞에 BATCH=2 GRAD_ACCUM=4 를 붙인다
 #
 # 용어 목록 (glossary_HL / glossary_core 연결)
@@ -103,10 +106,22 @@ need_gold() {
   compgen -G 'raw/*.txt' >/dev/null || { echo "정답지 없음: $GOLD/raw 에 <녹음>.answer.txt 와 오디오를 넣으세요" >&2; exit 1; }
 }
 
+# 평가 녹음 목록 (쉼표 구분). $1 에 OUT 을 주면 그 OUT 의 train 때 쓴 목록을 다시 쓴다 (final 용)
 eval_sources() {
-  [ -s "$GOLD/eval_sources.txt" ] || { echo "평가 녹음 이름을 $GOLD/eval_sources.txt 에 한 줄로 쓰세요 (예: 261122_172242,261201_093000)" >&2; exit 1; }
-  # 이름 안의 띄어쓰기는 살리고, 쉼표 앞뒤 공백과 줄바꿈만 지운다 ("0917 김영은 회진, KJH_260918_133250")
-  tr -d '\r' < "$GOLD/eval_sources.txt" | head -1 | sed 's/[[:space:]]*,[[:space:]]*/,/g; s/^[[:space:]]*//; s/[[:space:]]*$//'
+  if [ -n "${EVAL_SOURCES:-}" ]; then   # 직접 지정: 쉼표 앞뒤 공백만 정리 (이름 안 띄어쓰기는 살림)
+    printf '%s' "$EVAL_SOURCES" | sed 's/[[:space:]]*,[[:space:]]*/,/g; s/^[[:space:]]*//; s/[[:space:]]*$//'
+    return
+  fi
+  local r="${1:-}/stage1/best/result.json" prev=""
+  if [ -n "${1:-}" ] && [ -s "$r" ]; then
+    prev=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("eval_sources") or "")' "$r")
+  fi
+  if [ -n "$prev" ]; then
+    echo "평가 녹음: $r 의 목록을 다시 씀 ($prev)" >&2
+    echo "$prev"
+  else
+    "$PY" pick_eval.py --raw raw --frac "${EVAL_FRAC:-0.3}" --seed "${SEED:-42}"
+  fi
 }
 
 # raw/ 에 이 녹음의 정답지가 있나 (이름이 정확히 같아야 함)
@@ -215,7 +230,7 @@ case "${1:-}" in
     ;;
   final)
     link raw; link speakers.tsv; need_gold
-    ev=$(eval_sources)
+    ev=$(eval_sources "${OUT:-out}")
     EVAL_SOURCES=$ev STAGE=3 bash run_all.sh
     ;;
   *)

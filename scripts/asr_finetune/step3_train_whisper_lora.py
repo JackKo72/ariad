@@ -21,6 +21,7 @@ STEP 3. Whisper + LoRA 파인튜닝
 import argparse
 import glob
 import json
+import os
 import random
 import re
 from dataclasses import dataclass
@@ -221,6 +222,12 @@ def main():
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
+    # seed 가 같아도 GPU 는 덧셈 순서가 매번 조금씩 달라 결과가 흔들린다. 가능한 연산은 결정적으로 돌린다.
+    # (결정적 구현이 없는 연산은 경고만 하고 그대로 돈다 -> 완전히 같지는 않을 수 있음. 학습은 약간 느려짐)
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    torch.use_deterministic_algorithms(True, warn_only=True)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
     use_cuda = torch.cuda.is_available()
     bf16 = use_cuda and torch.cuda.is_bf16_supported()
     fp16 = use_cuda and not bf16
@@ -387,6 +394,7 @@ def main():
                "baseline_term_recall": base.get("eval_term_recall"), "finetuned_term_recall": final.get("eval_term_recall"),
                "baseline_role_cer": base.get("eval_role_cer"), "finetuned_role_cer": final.get("eval_role_cer"),
                "term_count": final.get("eval_term_count"), "glossary": args.glossary,
+               "seed": args.seed, "eval_sources": args.eval_sources,
                "eval_glossary": args.eval_glossary or args.glossary,
                "target": args.target, "train": len(train_rows), "eval": len(eval_rows)}, open(f"{best_dir}/result.json", "w"), indent=1)
     print(f"saved -> {best_dir}")

@@ -25,7 +25,8 @@ GLOSSARY=${GLOSSARY:-glossary.tsv}
 VOCAB=${VOCAB:-vocab.txt}
 EVAL_GLOSSARY=${EVAL_GLOSSARY:-$GLOSSARY}
 OUT=${OUT:-out}
-echo "=== 용어 목록: 학습 $GLOSSARY / 용어 인식률 $EVAL_GLOSSARY / 힌트 $VOCAB / 결과 $OUT"
+SEED=${SEED:-42}   # 같은 seed + 같은 데이터 = 같은 결과(가능한 범위에서). 다른 seed 로 다시 돌려 흔들림을 볼 수 있다
+echo "=== 용어 목록: 학습 $GLOSSARY / 용어 인식률 $EVAL_GLOSSARY / 힌트 $VOCAB / 결과 $OUT / seed $SEED"
 PROMPT="$(cat "$VOCAB")"
 
 if [ "$STAGE" -le 0 ]; then
@@ -53,13 +54,13 @@ fi
 if [ "$STAGE" -le 2 ]; then
 if [ "$STAGE" -le 1 ]; then
   echo "=== STEP3 / 1단계: 일반 적응 + 역할 태그/시간 (target=$TARGET)"
-  python step3_train_whisper_lora.py --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" \
+  python step3_train_whisper_lora.py --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" --seed "$SEED" \
       --target "$TARGET" --glossary "$GLOSSARY" --eval_glossary "$EVAL_GLOSSARY" --lora_r 32 --lr 1e-4 --epochs 5 \
       ${EVAL_ARG[@]+"${EVAL_ARG[@]}"} --out "$OUT/stage1"
 fi
 
 echo "=== STEP3 / 2단계: 의학용어 강화 (1단계 어댑터에서 이어서, 용어 조각 3배, 낮은 lr)"
-python step3_train_whisper_lora.py --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" \
+python step3_train_whisper_lora.py --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" --seed "$SEED" \
     --target "$TARGET" --glossary "$GLOSSARY" --eval_glossary "$EVAL_GLOSSARY" --init_adapter "$OUT/stage1/best" --term_oversample 3 \
     --lr 3e-5 --epochs 2 ${EVAL_ARG[@]+"${EVAL_ARG[@]}"} --out "$OUT/stage2"
 
@@ -107,11 +108,11 @@ if [ "$PICK" = "none" ]; then
   exit 1
 fi
 echo "=== STEP3 / 최종 학습: 평가 녹음까지 전부 사용"
-python step3_train_whisper_lora.py --final --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" \
+python step3_train_whisper_lora.py --final --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" --seed "$SEED" \
     --target "$TARGET" --glossary "$GLOSSARY" --lora_r 32 --lr 1e-4 --epochs "$E1" --out "$OUT/final_s1"
 FINAL=$OUT/final_s1/best
 if [ "$PICK" = "stage2" ]; then
-  python step3_train_whisper_lora.py --final --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" \
+  python step3_train_whisper_lora.py --final --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" --seed "$SEED" \
       --target "$TARGET" --glossary "$GLOSSARY" --init_adapter "$OUT/final_s1/best" --term_oversample 3 \
       --lr 3e-5 --epochs "$E2" --out "$OUT/final_s2"
   FINAL=$OUT/final_s2/best
