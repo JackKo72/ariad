@@ -35,6 +35,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SELF="$HERE/$(basename "$0")"
 REPO=$(cd "$HERE/../.." && pwd)
 GOLD=${ASR_GOLD:-$REPO/data/asr-gold}
+# venv 를 켜지 않고 실행해도 레포의 apps/api/.venv 파이썬을 쓰게 한다 (run_all.sh 의 python 도 이걸 씀)
+if [ -z "${VIRTUAL_ENV:-}" ] && [ -x "$REPO/apps/api/.venv/bin/python" ]; then
+  export PATH="$REPO/apps/api/.venv/bin:$PATH"
+fi
 PY=${PY:-python}
 CALLER=$PWD   # 상대 경로는 명령을 실행한 위치 기준
 cd "$HERE"
