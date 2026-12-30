@@ -327,6 +327,16 @@ def test_read_table_handles_excel_csv_with_bom(tmp_path):
                                   "hotword": "1", "verified": "1"}]
 
 
+def test_read_table_detects_tabs_inside_a_csv_named_file(tmp_path):
+    p = tmp_path / "glossary_HL.csv"   # 이름은 .csv, 속은 탭
+    p.write_text("asr_form\tcanonical\tmeaning\taction\thotword\tverified\n"
+                 "PO|피오\tPO\tper os, 경구\tkeep\t1\t1\n", encoding="utf-8")
+    rows = btl.read_table(p)
+    assert rows[0]["meaning"] == "per os, 경구" and rows[0]["verified"] == "1"
+    terms, hints = btl.hl_terms(rows)
+    assert terms == ["PO", "피오"] and hints == ["PO", "피오"]   # | 로 적은 표기는 각각 용어로
+
+
 def test_read_table_skips_rows_shifted_by_stray_commas(tmp_path, capsys):
     p = tmp_path / "glossary_HL.csv"
     p.write_text("asr_form,canonical,action,hotword,verified\n"

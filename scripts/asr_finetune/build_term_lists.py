@@ -28,11 +28,13 @@ MIN_KO_LEN = 2   # 한 글자 한글 용어는 다른 말 안에서 너무 쉽�
 
 
 def read_table(path: Path) -> list[dict]:
-    """HL/core 표를 읽는다. .csv 는 쉼표, 그 밖은 탭. Excel 이 붙인 BOM 도 처리한다.
+    """HL/core 표를 읽는다. 구분자는 확장자가 아니라 머리줄로 정한다 (탭이 있으면 탭, 없으면 쉼표):
+    이름이 .csv 여도 속은 탭으로 저장된 파일이 있다. Excel 이 붙인 BOM 도 처리한다.
     칸 수가 머리줄보다 많은 행은 열이 밀려 verified 같은 값이 엉뚱하게 읽히므로 쓰지 않고 줄 번호를 알린다
     (따옴표 없이 쉼표가 들어간 칸이 흔한 원인)."""
     text = read_text_any(path)
-    delim = "," if path.suffix.lower() == ".csv" else "\t"
+    header = text.split("\n", 1)[0]
+    delim = "\t" if "\t" in header else ","
     reader = csv.DictReader(io.StringIO(text), delimiter=delim)   # 따옴표 안 줄바꿈도 한 칸으로 읽음
     rows, bad = [], []
     for r in reader:
@@ -65,12 +67,12 @@ def hl_terms(rows: list[dict]) -> tuple[list[str], list[str]]:
             continue
         # keep: 실제로 그렇게 말하는 은어/약어 -> 들리는 표기(asr_form)
         # fix_asr: asr_form 은 잘못 들은 것 -> 정답 표기(canonical)만
-        term = r.get("asr_form") if r.get("action") == "keep" else r.get("canonical")
-        if not term:
-            continue
-        terms.append(term)
+        field = r.get("asr_form") if r.get("action") == "keep" else r.get("canonical")
+        # 'PO|피오' 처럼 여러 표기를 | 로 적은 칸은 각각 별도 용어로 (서로 변형으로 묶지 않음)
+        forms = [f.strip() for f in (field or "").split("|") if f.strip()]
+        terms += forms
         if r.get("hotword") == "1":
-            hints.append(term)
+            hints += forms
     return terms, hints
 
 
