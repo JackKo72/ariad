@@ -7,6 +7,9 @@
 #   EVAL_SOURCES=0917,er_01 STAGE=2 bash run_all.sh   # 2단계만 다시
 #   EVAL_SOURCES=0917,er_01 STAGE=3 bash run_all.sh   # 최종: 전체 데이터로 재학습 + 녹음 전체에 적용(step6)
 #   TARGET=plain ...                                  # 역할 태그 없이 글자만 학습 (비교용)
+#   GLOSSARY=/경로/glossary.tsv VOCAB=/경로/vocab.txt ...   # 용어 목록을 바꿀 때 (기본: 이 폴더의 손 목록)
+#   EVAL_GLOSSARY=/경로 ...                           # 용어 인식률만 이 목록으로 셈 (학습 목록이 다른 실행끼리 비교)
+#   OUT=out/exp_a ...                                 # 결과 폴더 (기본 out). 실험을 나란히 돌릴 때
 #   GPU 없으면: DEVICE=cpu ALIGN_MODEL=medium TRAIN_MODEL=openai/whisper-small BATCH=4 bash run_all.sh
 set -euo pipefail
 DEVICE=${DEVICE:-cuda}
@@ -18,7 +21,12 @@ STAGE=${STAGE:-0}
 TARGET=${TARGET:-rich}
 EVAL_ARG=()
 [ -n "${EVAL_SOURCES:-}" ] && EVAL_ARG=(--eval_sources "$EVAL_SOURCES")
-PROMPT="$(cat vocab.txt)"
+GLOSSARY=${GLOSSARY:-glossary.tsv}
+VOCAB=${VOCAB:-vocab.txt}
+EVAL_GLOSSARY=${EVAL_GLOSSARY:-$GLOSSARY}
+OUT=${OUT:-out}
+echo "=== 용어 목록: 학습 $GLOSSARY / 용어 인식률 $EVAL_GLOSSARY / 힌트 $VOCAB / 결과 $OUT"
+PROMPT="$(cat "$VOCAB")"
 
 if [ "$STAGE" -le 0 ]; then
   for txt in raw/*.txt; do
@@ -46,17 +54,20 @@ if [ "$STAGE" -le 2 ]; then
 if [ "$STAGE" -le 1 ]; then
   echo "=== STEP3 / 1단계: 일반 적응 + 역할 태그/시간 (target=$TARGET)"
   python step3_train_whisper_lora.py --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" \
-      --target "$TARGET" --glossary glossary.tsv --lora_r 32 --lr 1e-4 --epochs 5 \
-      ${EVAL_ARG[@]+"${EVAL_ARG[@]}"} --out out/stage1
+      --target "$TARGET" --glossary "$GLOSSARY" --eval_glossary "$EVAL_GLOSSARY" --lora_r 32 --lr 1e-4 --epochs 5 \
+      ${EVAL_ARG[@]+"${EVAL_ARG[@]}"} --out "$OUT/stage1"
 fi
 
 echo "=== STEP3 / 2단계: 의학용어 강화 (1단계 어댑터에서 이어서, 용어 조각 3배, 낮은 lr)"
 python step3_train_whisper_lora.py --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" \
-    --target "$TARGET" --glossary glossary.tsv --init_adapter out/stage1/best --term_oversample 3 \
-    --lr 3e-5 --epochs 2 ${EVAL_ARG[@]+"${EVAL_ARG[@]}"} --out out/stage2
+    --target "$TARGET" --glossary "$GLOSSARY" --eval_glossary "$EVAL_GLOSSARY" --init_adapter "$OUT/stage1/best" --term_oversample 3 \
+    --lr 3e-5 --epochs 2 ${EVAL_ARG[@]+"${EVAL_ARG[@]}"} --out "$OUT/stage2"
 
 echo "=== 결과 비교"
-for s in stage1 stage2; do echo "[$s]"; cat out/$s/best/result.json; echo; done
+for s in stage1 stage2; do echo "[$s]"; cat "$OUT/$s/best/result.json"; echo; done
+# STAGE 1·2 는 점수 비교까지만. 최종 학습은 결과를 보고 STAGE=3 (asr_loop.sh final) 으로 따로 돌린다.
+echo ">>> 점수가 좋아졌으면 최종 학습: STAGE=3 (asr_loop.sh final${OUT:+, 같은 OUT=$OUT})"
+exit 0
 fi
 
 # ---------------------------------------------------------------------------
@@ -66,11 +77,12 @@ fi
 #   2) 그 레시피(epoch = 평가에서 찾은 best_epoch)로 평가 녹음까지 전부 넣어 다시 학습 -> out/final
 #   3) step6: 원본 vs 학습 모델 비교 리포트(평가 모델 기준) + 녹음 전체 정리된 전사본(final 기준)
 # ---------------------------------------------------------------------------
-read -r PICK E1 E2 < <(python - <<'PY'
-import json
-r1 = json.load(open("out/stage1/best/result.json"))
+read -r PICK E1 E2 < <(OUT="$OUT" python - <<'PY'
+import json, os
+o = os.environ["OUT"]
+r1 = json.load(open(f"{o}/stage1/best/result.json"))
 try:
-    r2 = json.load(open("out/stage2/best/result.json"))
+    r2 = json.load(open(f"{o}/stage2/best/result.json"))
 except FileNotFoundError:
     r2 = None
 pick = "stage1"
@@ -91,21 +103,21 @@ PY
 echo "=== 채택: $PICK  (stage1 best_epoch=$E1, stage2 best_epoch=$E2)"
 if [ "$PICK" = "none" ]; then
   echo "!!! 학습한 모델의 CER 이 원본보다 나쁨 -> 최종 학습·적용을 건너뜀. out/current_model.txt 도 바꾸지 않음."
-  echo "    out/stage1/best/result.json 의 baseline_cer / finetuned_cer 를 확인하세요."
+  echo "    $OUT/stage1/best/result.json 의 baseline_cer / finetuned_cer 를 확인하세요."
   exit 1
 fi
 echo "=== STEP3 / 최종 학습: 평가 녹음까지 전부 사용"
 python step3_train_whisper_lora.py --final --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" \
-    --target "$TARGET" --glossary glossary.tsv --lora_r 32 --lr 1e-4 --epochs "$E1" --out out/final_s1
-FINAL=out/final_s1/best
+    --target "$TARGET" --glossary "$GLOSSARY" --lora_r 32 --lr 1e-4 --epochs "$E1" --out "$OUT/final_s1"
+FINAL=$OUT/final_s1/best
 if [ "$PICK" = "stage2" ]; then
   python step3_train_whisper_lora.py --final --data "data/*.jsonl" --model "$TRAIN_MODEL" --batch "$BATCH" --grad_accum "$GRAD_ACCUM" \
-      --target "$TARGET" --glossary glossary.tsv --init_adapter out/final_s1/best --term_oversample 3 \
-      --lr 3e-5 --epochs "$E2" --out out/final_s2
-  FINAL=out/final_s2/best
+      --target "$TARGET" --glossary "$GLOSSARY" --init_adapter "$OUT/final_s1/best" --term_oversample 3 \
+      --lr 3e-5 --epochs "$E2" --out "$OUT/final_s2"
+  FINAL=$OUT/final_s2/best
 fi
-echo "$FINAL" > out/current_model.txt   # asr_loop.sh draft 가 이 모델로 전사한다
+mkdir -p out && echo "$FINAL" > out/current_model.txt   # asr_loop.sh draft 가 이 모델로 전사한다 (OUT 과 상관없이 out/ 에 기록)
 echo "=== STEP6 실제 적용: 비교 리포트($PICK) + 녹음 전체 전사본($FINAL)"
-python step6_apply_all.py --adapter "$FINAL" --compare_adapter "out/$PICK/best" \
-    --eval_sources "${EVAL_SOURCES:-}" --glossary glossary.tsv --vocab vocab.txt --out out/apply
-echo ">>> out/apply/report/summary.txt (무엇이 좋아졌나), out/apply/transcripts/ (정리된 전사본)"
+python step6_apply_all.py --adapter "$FINAL" --compare_adapter "$OUT/$PICK/best" \
+    --eval_sources "${EVAL_SOURCES:-}" --glossary "$EVAL_GLOSSARY" --vocab "$VOCAB" --out "$OUT/apply"
+echo ">>> $OUT/apply/report/summary.txt (무엇이 좋아졌나), $OUT/apply/transcripts/ (정리된 전사본)"

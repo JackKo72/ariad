@@ -110,7 +110,13 @@ def load_asr(adapter=None, base=None, vocab=None):
     gen = {"language": "korean", "task": "transcribe"}
     if vocab:
         terms = open(vocab, encoding="utf-8").read().strip()
-        gen["prompt_ids"] = torch.tensor(processor.get_prompt_ids(terms)).to(device)
+        ids = list(processor.get_prompt_ids(terms))
+        # Whisper 힌트는 최대 (448/2 - 1)=223 토큰. 넘으면 오류가 나므로 앞쪽(<|startofprev|>)은 두고 뒤쪽만 남긴다
+        limit = model.config.max_target_positions // 2 - 1
+        if len(ids) > limit:
+            print(f"용어 힌트가 {len(ids)}토큰이라 뒤쪽 {limit}토큰만 씀 (vocab.txt 를 줄이세요)")
+            ids = ids[:1] + ids[-(limit - 1):]
+        gen["prompt_ids"] = torch.tensor(ids).to(device)
     asr = pipeline("automatic-speech-recognition", model=model, tokenizer=processor.tokenizer,
                    feature_extractor=processor.feature_extractor, device=device, torch_dtype=dtype,
                    chunk_length_s=30, batch_size=8)

@@ -18,6 +18,16 @@
 #       점수가 좋아졌을 때 전체 데이터로 최종 학습 (STAGE 3). 이후 draft 는 이 모델을 씀
 #   GPU 메모리가 8GB 안팎이면 train/final 앞에 BATCH=2 GRAD_ACCUM=4 를 붙인다
 #
+# 용어 목록 (glossary_HL / glossary_core 연결)
+#   bash scripts/asr_finetune/asr_loop.sh terms
+#       ~/ariad-data/glossary/glossary_HL.tsv, glossary_core.tsv + raw/ 정답지 -> asr-gold/terms/{glossary.tsv,vocab.txt}
+#       경로가 다르면 HL=/경로/glossary_HL_verified1227.csv CORE=/경로/glossary_core.tsv 를 앞에 붙인다
+#       terms/ 가 있으면 check/train/final/draft 가 자동으로 그 목록을 쓴다. 정답지를 늘리면 다시 만든다
+#   TERMS=base ...      terms/ 가 있어도 기존 손 목록으로 학습 (용어 인식률은 terms/ 목록으로 셈 -> 같은 잣대)
+#   OUT=out/exp_a ...   결과 폴더를 따로 둔다 (실험 비교용, 기본 out)
+#   bash scripts/asr_finetune/asr_loop.sh bench out/exp_base out/exp_terms
+#       실험 폴더들의 stage1/stage2 점수를 한 표로 비교
+#
 # 데이터 폴더: 기본 <레포>/data/asr-gold (draft/, raw/, speakers.tsv, eval_sources.txt)
 #              다른 곳이면 ASR_GOLD=/경로 bash ... 로 지정
 set -euo pipefail
@@ -28,6 +38,20 @@ GOLD=${ASR_GOLD:-$REPO/data/asr-gold}
 PY=${PY:-python}
 CALLER=$PWD   # 상대 경로는 명령을 실행한 위치 기준
 cd "$HERE"
+
+# 용어 목록: asr-gold/terms/ 를 만들어 두었으면 그걸 쓴다 (사용자가 GLOSSARY/VOCAB 을 직접 주면 그대로)
+GLOSSARY_DIR=${GLOSSARY_DIR:-$HOME/ariad-data/glossary}
+HL=${HL:-$GLOSSARY_DIR/glossary_HL.tsv}
+CORE=${CORE:-$GLOSSARY_DIR/glossary_core.tsv}
+TERMS_DIR=$GOLD/terms
+if [ -s "$TERMS_DIR/glossary.tsv" ]; then
+  if [ "${TERMS:-}" = base ]; then   # 비교 실험: 학습은 손 목록, 용어 인식률은 같은 terms/ 목록으로
+    export GLOSSARY=${GLOSSARY:-glossary.tsv} VOCAB=${VOCAB:-vocab.txt} EVAL_GLOSSARY=${EVAL_GLOSSARY:-$TERMS_DIR/glossary.tsv}
+  else
+    export GLOSSARY=${GLOSSARY:-$TERMS_DIR/glossary.tsv} VOCAB=${VOCAB:-$TERMS_DIR/vocab.txt}
+  fi
+fi
+VOCAB=${VOCAB:-vocab.txt}
 
 # faster-whisper(CTranslate2)는 GPU에서 libcublas.so.12, libcudnn을 LD_LIBRARY_PATH로 찾는다.
 # pip로 설치한 nvidia-cublas-cu12 / nvidia-cudnn-cu12 폴더를 python 실행 전에 경로에 넣는다
@@ -93,11 +117,11 @@ transcribe_one() {
   if [ -s out/current_model.txt ]; then
     model=$(cat out/current_model.txt)
     echo "=== 학습한 모델($model)로 전사: $name"
-    "$PY" step4_transcribe.py --audio "$audio" --adapter "$model" --vocab vocab.txt --out "$out" >/dev/null || return 1
+    "$PY" step4_transcribe.py --audio "$audio" --adapter "$model" --vocab "$VOCAB" --out "$out" >/dev/null || return 1
   elif ! sherpa_models_ok; then
     # apps/api/models(sherpa-onnx 화자분리 모델)를 안 받은 PC: 학습에 쓰는 원본 Whisper 로 전사 (화자 구분 없음)
     echo "=== 학습한 모델 없음, apps/api/models 도 없음 -> 원본 Whisper(openai/whisper-large-v3-turbo)로 전사: $name"
-    "$PY" step4_transcribe.py --audio "$audio" --base openai/whisper-large-v3-turbo --vocab vocab.txt --out "$out" >/dev/null || return 1
+    "$PY" step4_transcribe.py --audio "$audio" --base openai/whisper-large-v3-turbo --vocab "$VOCAB" --out "$out" >/dev/null || return 1
   else
     echo "=== 학습한 모델이 아직 없음 -> 원본 faster-whisper로 전사: $name"
     spk=()
@@ -160,6 +184,14 @@ case "${1:-}" in
       left=$((left + 1))
     done < <(printf '%s\n' "${!seen[@]}" | sort)
     echo "=== 남은 녹음 ${left}개 (whisper X 는 draft-all 로 전사)"
+    ;;
+  terms)
+    "$PY" build_term_lists.py --hl "$HL" --core "$CORE" --gold "$GOLD/raw" --out_dir "$TERMS_DIR"
+    ;;
+  bench)
+    shift
+    [ $# -gt 0 ] || set -- out/exp_base out/exp_terms
+    "$PY" bench_runs.py "$@"
     ;;
   check)
     link raw; link speakers.tsv; need_gold

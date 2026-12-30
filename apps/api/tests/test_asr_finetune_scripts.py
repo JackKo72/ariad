@@ -262,3 +262,79 @@ def test_samsung_style_name_role_time_headers(registry):
     assert segs[2][1:] == ("patient", "가만히 있으면 떨려요", 28)
     assert segs[3][1] == "doctor" and segs[3][3] == 40      # 새 이름 + 역할 단어
     assert not [w for w in gold["warnings"] if "역할을 모름" in w]
+
+
+# --- glossary_HL / glossary_core -> 학습·전사용 용어 목록 (build_term_lists.py, bench_runs.py) ---
+import build_term_lists as btl  # noqa: E402
+import bench_runs  # noqa: E402
+
+HL_ROWS = [  # 합성 예시
+    {"asr_form": "기관사건", "canonical": "기관삽관", "action": "fix_asr", "hotword": "1", "verified": "1"},
+    {"asr_form": "엘튜브", "canonical": "L-tube", "action": "keep", "hotword": "1", "verified": "1"},
+    {"asr_form": "바이탈", "canonical": "vital sign", "action": "keep", "hotword": "0", "verified": "1"},
+    {"asr_form": "노티", "canonical": "notify", "action": "keep", "hotword": "1", "verified": "0"},
+]
+CORE_ROWS = [{"term": t} for t in ("Delirium", "CT", "Amyloidosis", "섬망", "관", "infection")]
+GOLD = "홍길동: 기관삽관 바로 해야 돼요. Delirium 이고 섬망 있어요. 엘튜브 낀 거. Infection 은 아니고 관 빼요."
+BASE_GLOSSARY = "# 주석\n할돌\tHaldol\nCT\t씨티\n"
+BASE_VOCAB = "신경과 회진. 할돌, CT."
+
+
+def _build():
+    return btl.build(BASE_GLOSSARY, BASE_VOCAB, HL_ROWS, CORE_ROWS, GOLD)
+
+
+def test_term_lists_never_include_misrecognised_forms():
+    glossary, vocab, _ = _build()
+    assert "기관사건" not in glossary and "기관사건" not in vocab  # 오인식은 정답 표기로만
+    assert "기관삽관" in glossary.splitlines() and "기관삽관" in vocab
+    assert "엘튜브" in glossary.splitlines() and "L-tube" not in glossary  # keep 은 들리는 표기
+    assert "노티" not in glossary  # verified=0 은 제외
+
+
+def test_term_lists_core_only_when_in_gold_and_no_new_variants():
+    glossary, _, summary = _build()
+    lines = glossary.splitlines()
+    assert "Delirium" in lines and "섬망" in lines and "infection" in lines
+    assert "Amyloidosis" not in lines  # 정답지에 없음
+    assert "관" not in lines  # 한 글자 한글은 제외
+    assert lines.count("CT") == 0  # 기존 손 목록에 이미 있음 (CT\t씨티 줄은 그대로)
+    assert "CT\t씨티" in lines and "할돌\tHaldol" in lines
+    added = lines[lines.index(BASE_GLOSSARY.splitlines()[-1]) + 1:]
+    assert all("\t" not in ln for ln in added)  # 새 용어에는 변형(바꿔치기)을 붙이지 않음
+    assert summary == {"hl": 3, "core": 3, "core_total": 6, "hints": 2}
+
+
+def test_term_lists_hints_only_hotwords_without_duplicates():
+    _, vocab, _ = _build()
+    assert vocab.strip() == "신경과 회진. 할돌, CT, 기관삽관, 엘튜브."
+    assert "바이탈" not in vocab  # hotword=0
+
+
+def test_term_lists_output_loads_in_step3(tmp_path):
+    ns = _load_functions(FINETUNE_DIR / "step3_train_whisper_lora.py", {"load_glossary"}, set())
+    glossary, _, _ = _build()
+    p = tmp_path / "glossary.tsv"
+    p.write_text(glossary, encoding="utf-8")
+    terms = dict(ns["load_glossary"](str(p)))
+    assert terms["할돌"] == ["할돌", "Haldol"] and terms["기관삽관"] == ["기관삽관"]
+
+
+def test_read_table_handles_excel_csv_with_bom(tmp_path):
+    p = tmp_path / "glossary_HL_verified.csv"
+    p.write_bytes("\ufeffasr_form,canonical,action,hotword,verified\n엘튜브,L-tube,keep,1,1\n".encode("utf-8"))
+    assert btl.read_table(p) == [{"asr_form": "엘튜브", "canonical": "L-tube", "action": "keep",
+                                  "hotword": "1", "verified": "1"}]
+
+
+def test_bench_table_warns_when_term_lists_differ(tmp_path):
+    import json
+    for run, ev in (("a", "terms/glossary.tsv"), ("b", "glossary.tsv")):
+        d = tmp_path / run / "stage1" / "best"
+        d.mkdir(parents=True)
+        d.joinpath("result.json").write_text(json.dumps(
+            {"baseline_cer": 0.26, "finetuned_cer": 0.2, "term_count": 40, "glossary": "x", "eval_glossary": ev}))
+    out = bench_runs.table([str(tmp_path / "a"), str(tmp_path / "b")])
+    assert "0.2000" in out and "result.json 없음" in out and "!!!" in out
+    out_same = bench_runs.table([str(tmp_path / "a")])
+    assert "!!!" not in out_same

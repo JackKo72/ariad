@@ -208,6 +208,8 @@ def main():
     ap.add_argument("--target", default="plain", choices=["plain", "rich"],
                     help="plain=글자만, rich=역할 태그+시간 토큰까지 출력하도록 학습")
     ap.add_argument("--glossary", default=None, help="glossary.tsv: 표기 통일 + term recall 측정")
+    ap.add_argument("--eval_glossary", default=None,
+                    help="term recall 을 셀 때만 쓸 목록 (기본=--glossary). 학습 목록이 다른 실행끼리 같은 잣대로 비교할 때")
     ap.add_argument("--final", action="store_true",
                     help="최종 모델: 평가 녹음까지 전부 학습에 넣고, 평가 없이 --epochs 만큼만 학습 "
                          "(epochs 는 앞선 평가 실행의 best_epoch 을 그대로 씀)")
@@ -235,6 +237,7 @@ def main():
 
     # 2) 데이터
     glossary = load_glossary(args.glossary)
+    eval_glossary = load_glossary(args.eval_glossary) if args.eval_glossary else glossary
     train_rows, eval_rows = load_rows(args.data, args.eval_ratio,
                                      args.eval_sources.split(",") if args.eval_sources else None)
     if args.final:
@@ -298,13 +301,13 @@ def main():
         out = {"cer": cer}                    # 글자만 비교 (태그/시간 제거 후)
         if rich:
             out["role_cer"] = role_cer(ref, hyp)  # 역할까지 맞아야 정답
-        if glossary:
+        if eval_glossary:
             # term recall = 정답에 나온 의학용어 중, 모델 출력에도 나온 비율
             need = hit = 0
             for r, h in zip(ref, hyp):
-                t_ref = terms_in(r, glossary)
+                t_ref = terms_in(r, eval_glossary)
                 need += len(t_ref)
-                hit += len(t_ref & terms_in(h, glossary))
+                hit += len(t_ref & terms_in(h, eval_glossary))
             out["term_recall"] = hit / need if need else float("nan")
             out["term_count"] = need
         return out
@@ -371,7 +374,7 @@ def main():
     if rich:
         print(f"role CER     = {base.get('eval_role_cer', float('nan')):.4f}  ->  {final['eval_role_cer']:.4f}"
               "   (baseline 은 태그를 모르므로 높게 나오는 게 정상)")
-    if glossary:
+    if eval_glossary:
         print(f"term recall  = {base.get('eval_term_recall', float('nan')):.3f}  ->  "
               f"{final.get('eval_term_recall', float('nan')):.3f}   (용어 {final.get('eval_term_count', 0)}회)")
 
@@ -383,6 +386,8 @@ def main():
     json.dump({"best_epoch": best_epoch, "baseline_cer": base["eval_cer"], "finetuned_cer": final["eval_cer"],
                "baseline_term_recall": base.get("eval_term_recall"), "finetuned_term_recall": final.get("eval_term_recall"),
                "baseline_role_cer": base.get("eval_role_cer"), "finetuned_role_cer": final.get("eval_role_cer"),
+               "term_count": final.get("eval_term_count"), "glossary": args.glossary,
+               "eval_glossary": args.eval_glossary or args.glossary,
                "target": args.target, "train": len(train_rows), "eval": len(eval_rows)}, open(f"{best_dir}/result.json", "w"), indent=1)
     print(f"saved -> {best_dir}")
 
