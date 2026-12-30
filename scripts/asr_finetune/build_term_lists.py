@@ -17,6 +17,7 @@
 """
 import argparse
 import csv
+import io
 import re
 import sys
 from pathlib import Path
@@ -27,11 +28,22 @@ MIN_KO_LEN = 2   # 한 글자 한글 용어는 다른 말 안에서 너무 쉽�
 
 
 def read_table(path: Path) -> list[dict]:
-    """HL/core 표를 읽는다. .csv 는 쉼표, 그 밖은 탭. Excel 이 붙인 BOM 도 처리한다."""
+    """HL/core 표를 읽는다. .csv 는 쉼표, 그 밖은 탭. Excel 이 붙인 BOM 도 처리한다.
+    칸 수가 머리줄보다 많은 행은 열이 밀려 verified 같은 값이 엉뚱하게 읽히므로 쓰지 않고 줄 번호를 알린다
+    (따옴표 없이 쉼표가 들어간 칸이 흔한 원인)."""
     text = read_text_any(path)
     delim = "," if path.suffix.lower() == ".csv" else "\t"
-    rows = list(csv.DictReader(text.splitlines(), delimiter=delim))
-    return [{(k or "").strip(): (v or "").strip() for k, v in r.items()} for r in rows]
+    reader = csv.DictReader(io.StringIO(text), delimiter=delim)   # 따옴표 안 줄바꿈도 한 칸으로 읽음
+    rows, bad = [], []
+    for r in reader:
+        if None in r:   # 머리줄보다 칸이 많음
+            bad.append(reader.line_num)
+            continue
+        rows.append({(k or "").strip(): (v or "").strip() for k, v in r.items()})
+    if bad:
+        print(f"!!! {path.name}: 칸 수가 머리줄보다 많아 건너뛴 행 {len(bad)}개 (파일 줄 번호 {bad[:10]}"
+              f"{' ...' if len(bad) > 10 else ''}). 그 칸에 쉼표가 있으면 Excel 에서 다시 저장하거나 쉼표를 지우세요.")
+    return rows
 
 
 def known_forms(glossary_lines: list[str]) -> set[str]:

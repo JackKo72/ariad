@@ -327,6 +327,17 @@ def test_read_table_handles_excel_csv_with_bom(tmp_path):
                                   "hotword": "1", "verified": "1"}]
 
 
+def test_read_table_skips_rows_shifted_by_stray_commas(tmp_path, capsys):
+    p = tmp_path / "glossary_HL.csv"
+    p.write_text("asr_form,canonical,action,hotword,verified\n"
+                 "엘튜브,L-tube,keep,1,1\n"
+                 "콧줄,비위관, 코로 넣는 관,keep,1,1\n"        # 쉼표가 따옴표 없이 들어가 칸이 밀림
+                 '바이탈,"vital, sign",keep,0,1\n', encoding="utf-8")  # 따옴표 안 쉼표는 정상
+    rows = btl.read_table(p)
+    assert [r["asr_form"] for r in rows] == ["엘튜브", "바이탈"] and rows[1]["canonical"] == "vital, sign"
+    assert "건너뛴 행 1개" in capsys.readouterr().out
+
+
 def test_bench_table_warns_when_term_lists_differ(tmp_path):
     import json
     for run, ev in (("a", "terms/glossary.tsv"), ("b", "glossary.tsv")):
