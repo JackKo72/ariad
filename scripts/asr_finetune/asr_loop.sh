@@ -20,7 +20,7 @@
 #
 # 용어 목록 (glossary_HL / glossary_core 연결)
 #   bash scripts/asr_finetune/asr_loop.sh terms
-#       ~/ariad-data/glossary/glossary_HL.tsv, glossary_core.tsv + raw/ 정답지 -> asr-gold/terms/{glossary.tsv,vocab.txt}
+#       <레포>/data/glossary (없으면 ~/ariad-data/glossary) 의 glossary_HL.tsv|.csv, glossary_core.tsv + raw/ 정답지 -> asr-gold/terms/{glossary.tsv,vocab.txt}
 #       경로가 다르면 HL=/경로/glossary_HL_verified1227.csv CORE=/경로/glossary_core.tsv 를 앞에 붙인다
 #       terms/ 가 있으면 check/train/final/draft 가 자동으로 그 목록을 쓴다. 정답지를 늘리면 다시 만든다
 #   TERMS=base ...      terms/ 가 있어도 기존 손 목록으로 학습 (용어 인식률은 terms/ 목록으로 셈 -> 같은 잣대)
@@ -44,8 +44,15 @@ CALLER=$PWD   # 상대 경로는 명령을 실행한 위치 기준
 cd "$HERE"
 
 # 용어 목록: asr-gold/terms/ 를 만들어 두었으면 그걸 쓴다 (사용자가 GLOSSARY/VOCAB 을 직접 주면 그대로)
-GLOSSARY_DIR=${GLOSSARY_DIR:-$HOME/ariad-data/glossary}
-HL=${HL:-$GLOSSARY_DIR/glossary_HL.tsv}
+# glossary 원본 위치: <레포>/data/glossary (git 에 안 올라감) 가 있으면 그곳, 없으면 ~/ariad-data/glossary
+if [ -z "${GLOSSARY_DIR:-}" ]; then
+  GLOSSARY_DIR=$HOME/ariad-data/glossary
+  [ -d "$REPO/data/glossary" ] && GLOSSARY_DIR=$REPO/data/glossary
+fi
+if [ -z "${HL:-}" ]; then   # Excel 로 고친 HL 은 .csv 일 수 있다
+  HL=$GLOSSARY_DIR/glossary_HL.tsv
+  [ -e "$HL" ] || HL=$GLOSSARY_DIR/glossary_HL.csv
+fi
 CORE=${CORE:-$GLOSSARY_DIR/glossary_core.tsv}
 TERMS_DIR=$GOLD/terms
 if [ -s "$TERMS_DIR/glossary.tsv" ]; then
