@@ -120,7 +120,8 @@ def build(base_glossary: str, base_vocab: str, hl_rows: list[dict], core_rows: l
     new_hints = add_new([], vocab_seen, h_hints)
     if new_hints:
         vocab = vocab.rstrip(".") + ", " + ", ".join(new_hints) + "."
-    summary = {"hl": len(new_hl), "core": len(new_core), "core_total": len(core_rows), "hints": len(new_hints)}
+    summary = {"hl": len(new_hl), "hl_verified": len(h_terms), "core": len(new_core), "core_total": len(core_rows),
+               "hints": len(new_hints)}
     return "\n".join(out) + "\n", vocab + "\n", summary
 
 
@@ -152,8 +153,14 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     (out / "glossary.tsv").write_text(glossary, encoding="utf-8")
     (out / "vocab.txt").write_text(vocab, encoding="utf-8")
-    print(f"정답지 {len(gold_files)}개 기준: HL 용어 +{s['hl']}, core 용어 +{s['core']} (core {s['core_total']}개 중), "
-          f"힌트 +{s['hints']}")
+    print(f"정답지 {len(gold_files)}개 기준: HL 용어 +{s['hl']} (verified=1 이고 표기가 있는 {s['hl_verified']}개 중, "
+          f"나머지는 이미 목록에 있음), core 용어 +{s['core']} (core {s['core_total']}개 중), 힌트 +{s['hints']}")
+    if hl_rows and not s["hl_verified"]:
+        # verified 가 1 로 읽힌 행이 없음 -> 열 이름이나 값 모양(TRUE, 1.0 등)을 확인하도록 보여 준다
+        from collections import Counter
+        print(f"!!! HL 에서 verified=1 행을 못 찾음. 열 이름: {list(hl_rows[0])}")
+        print(f"    verified 값: {dict(Counter(r.get('verified', '(열 없음)') for r in hl_rows))}, "
+              f"action 값: {dict(Counter(r.get('action', '(열 없음)') for r in hl_rows))}")
     print(f">>> {out / 'glossary.tsv'}\n>>> {out / 'vocab.txt'}")
     return 0
 

@@ -302,7 +302,7 @@ def test_term_lists_core_only_when_in_gold_and_no_new_variants():
     assert "CT\t씨티" in lines and "할돌\tHaldol" in lines
     added = lines[lines.index(BASE_GLOSSARY.splitlines()[-1]) + 1:]
     assert all("\t" not in ln for ln in added)  # 새 용어에는 변형(바꿔치기)을 붙이지 않음
-    assert summary == {"hl": 3, "core": 3, "core_total": 6, "hints": 2}
+    assert summary == {"hl": 3, "hl_verified": 3, "core": 3, "core_total": 6, "hints": 2}
 
 
 def test_term_lists_hints_only_hotwords_without_duplicates():
